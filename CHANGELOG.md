@@ -37,6 +37,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `wal_autocheckpoint` write that fails no longer silences the
+  connection's WAL subscribers.** SQLite takes xqlite's WAL callback off
+  while it compiles `PRAGMA wal_autocheckpoint = N`, and
+  `XqliteNIF.set_pragma/3`, which `Xqlite.Pragma.put/3` calls, put it back
+  only when the whole call succeeded. When memory ran out later in the same
+  compile, for example under a `hard_heap_limit`, the subscribers of
+  `XqliteNIF.register_wal_hook/2` heard no more commits until the next
+  successful write of that PRAGMA. The callback now goes back whatever the
+  write returns, and a failed write leaves the threshold
+  `Xqlite.Pragma.get/2` answers as it was. The flag around the library's own
+  PRAGMA reads and the SQL length limit that `deserialize/4` raises for its
+  schema reset are now put back by a `core::mem::DropGuard` too.
+
 - **`Xqlite.enable_strict_table/2` converts a table however much blank space
   follows a closing parenthesis in its stored `CREATE TABLE`.** The rebuild
   added `STRICT` to that text with a regular expression whose running time

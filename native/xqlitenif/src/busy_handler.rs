@@ -8,6 +8,7 @@ use rustler::sys::{
     enif_alloc_env, enif_free_env, enif_make_int64, enif_make_tuple_from_array, enif_send,
 };
 use rustler::types::LocalPid;
+use std::mem::DropGuard;
 use std::os::raw::{c_int, c_void};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -32,9 +33,10 @@ impl BusySlotFlags {
     /// authorizer callback pass it whatever the caller denied.
     pub(crate) fn own_read<T>(&self, read: impl FnOnce() -> T) -> T {
         self.internal_read.store(true, Ordering::Relaxed);
-        let value = read();
-        self.internal_read.store(false, Ordering::Relaxed);
-        value
+        let _cleared = DropGuard::new(&self.internal_read, |flag| {
+            flag.store(false, Ordering::Relaxed);
+        });
+        read()
     }
 
     #[inline]

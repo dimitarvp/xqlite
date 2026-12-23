@@ -27,6 +27,7 @@ use rustler::{
     },
 };
 use std::io::Cursor;
+use std::mem::DropGuard;
 use std::ptr::null_mut;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -645,28 +646,28 @@ fn set_pragma<'a>(
     }
 
     connection::with_conn(&handle, |conn| {
-        let result = pragma::set(env, conn, pragma_name.as_slice(), value_term)?;
-
+        let is_autocheckpoint = pragma_name
+            .as_slice()
+            .eq_ignore_ascii_case(b"wal_autocheckpoint");
         // `PRAGMA wal_autocheckpoint` puts SQLite's own autocheckpoint wal_hook
         // in the slot, or empties it for 0 or less, evicting our master callback.
-        // Take the slot back and mirror the threshold SQLite reports, so our
-        // callback both notifies subscribers and emulates the autocheckpoint the
-        // caller just configured.
-        if pragma_name
-            .as_slice()
-            .eq_ignore_ascii_case(b"wal_autocheckpoint")
-        {
-            if let Ok(pages) = result.decode::<i64>() {
-                let clamped = pages.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-                handle
-                    .wal_hook
-                    .autocheckpoint_pages
-                    .store(clamped, Ordering::Relaxed);
-            }
-            // SAFETY: with_conn holds the connection Mutex for the
-            // duration of this closure; the WalDispatch lives in the
-            // same XqliteConn as `conn` (drop-order safe).
-            unsafe { crate::wal_hook::install_callback(conn, &handle.wal_hook) };
+        // It does so as it compiles, so a write that fails later evicts it too.
+        let _slot_taken_back = is_autocheckpoint.then(|| {
+            DropGuard::new(&handle.wal_hook, |dispatch| {
+                // SAFETY: with_conn holds the connection Mutex for the
+                // duration of this closure; the WalDispatch lives in the
+                // same XqliteConn as `conn` (drop-order safe).
+                unsafe { crate::wal_hook::install_callback(conn, dispatch) };
+            })
+        });
+        let result = pragma::set(env, conn, pragma_name.as_slice(), value_term)?;
+
+        if is_autocheckpoint && let Ok(pages) = result.decode::<i64>() {
+            let clamped = pages.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+            handle
+                .wal_hook
+                .autocheckpoint_pages
+                .store(clamped, Ordering::Relaxed);
         }
 
         Ok(result)
@@ -1720,13 +1721,17 @@ fn deserialize<'a>(
         let swap_sql_length = |value| unsafe {
             ffi::sqlite3_limit(conn.handle(), ffi::SQLITE_LIMIT_SQL_LENGTH, value)
         };
-        let caller_limit = swap_sql_length(std::os::raw::c_int::MAX);
         // RESET makes SQLite re-read every schema, rebinding TEMP triggers to the loaded tables;
         // the authorizer re-install then expires every prepared statement.
-        let reset = handle
-            .busy_flags
-            .own_read(|| conn.execute_batch("PRAGMA writable_schema = RESET"));
-        swap_sql_length(caller_limit);
+        let reset = {
+            let _caller_limit =
+                DropGuard::new(swap_sql_length(std::os::raw::c_int::MAX), |limit| {
+                    swap_sql_length(limit);
+                });
+            handle
+                .busy_flags
+                .own_read(|| conn.execute_batch("PRAGMA writable_schema = RESET"))
+        };
         authorizer::sync(conn, &handle).and(reset.map_err(XqliteError::from))
     });
     singular_ok_or_error_tuple(env, result)
