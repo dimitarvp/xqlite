@@ -1,10 +1,10 @@
 use crate::atoms;
 use crate::error::XqliteError;
 use crate::statement::utf8_column_name;
-use crate::util::quote_identifier;
+use crate::util::{allocate_binary, quote_identifier};
 use rusqlite::{Connection, ffi};
 use rustler::types::atom::nil;
-use rustler::{Atom, Encoder, Env, NifStruct, OwnedBinary, Term};
+use rustler::{Atom, Encoder, Env, NifStruct, Term};
 use std::ffi::CString;
 use std::os::raw::c_int;
 
@@ -55,7 +55,7 @@ impl Encoder for DefaultValue {
             DefaultValue::LiteralInt(i) => (atoms::literal(), i).encode(env),
             DefaultValue::LiteralFloat(f) => (atoms::literal(), f).encode(env),
             DefaultValue::LiteralText(s) => (atoms::literal(), s.as_str()).encode(env),
-            DefaultValue::Blob(bytes) => match OwnedBinary::new(bytes.len()) {
+            DefaultValue::Blob(bytes) => match allocate_binary(bytes.len()) {
                 Some(mut bin) => {
                     bin.as_mut_slice().copy_from_slice(bytes);
                     (atoms::blob(), Term::from(bin.release(env))).encode(env)

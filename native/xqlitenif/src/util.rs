@@ -5,7 +5,7 @@ use rusqlite::types::Value;
 use rustler::{
     Atom, Binary, Decoder, Encoder, Env, Error as RustlerError, Resource, ResourceArc, Term,
     TermType, resource_impl,
-    sys::enif_get_list_cell,
+    sys::{enif_alloc_binary, enif_get_list_cell},
     types::{
         atom::{error, false_, nil, ok, true_},
         binary::OwnedBinary,
@@ -134,6 +134,17 @@ pub(crate) fn encode_val(
 /// cheaply on the process heap.
 const HEAP_BINARY_THRESHOLD: usize = 64;
 
+/// Not `OwnedBinary::new`, which from rustler 0.39 on ends the VM when the allocation fails.
+#[inline]
+pub(crate) fn allocate_binary(size: usize) -> Option<OwnedBinary> {
+    let mut binary = MaybeUninit::uninit();
+    // SAFETY: a nonzero answer means `binary` is filled in, and the value takes sole ownership.
+    unsafe {
+        let allocated = enif_alloc_binary(size, binary.as_mut_ptr()) != 0;
+        allocated.then(|| OwnedBinary::from_raw(binary.assume_init()))
+    }
+}
+
 /// Encodes a BLOB value on the PRAGMA path, which OWNS the bytes as a
 /// `Vec<u8>` (rusqlite already copied them out of SQLite). Size-adaptive so each
 /// regime uses its leaner backing:
@@ -154,7 +165,7 @@ fn encode_blob(env: Env<'_>, owned_vec: Vec<u8>) -> Term<'_> {
     if owned_vec.len() > HEAP_BINARY_THRESHOLD {
         return wrap_blob_resource(env, owned_vec);
     }
-    match OwnedBinary::new(owned_vec.len()) {
+    match allocate_binary(owned_vec.len()) {
         Some(mut bin) => {
             bin.as_mut_slice().copy_from_slice(&owned_vec);
             bin.release(env).encode(env)
@@ -173,19 +184,11 @@ fn wrap_blob_resource(env: Env<'_>, owned_vec: Vec<u8>) -> Term<'_> {
         .encode(env)
 }
 
-/// Encodes bytes as a BEAM binary term via a fallible `OwnedBinary` allocation,
-/// degrading to a structured error on allocation failure instead of aborting.
-///
-/// rustler's `str`/`String` `Encoder` allocates the same `OwnedBinary` but
-/// `panic!`s when `OwnedBinary::new` returns `None`, so a returned TEXT value
-/// is the one outbound value path that aborts under allocation exhaustion
-/// rather than surfacing an error the way the BLOB encoders do. This mirrors
-/// their graceful convention. The success path is byte-identical to
-/// `str::encode`: an `OwnedBinary` holding exactly these bytes.
+/// A failed allocation answers an error; rustler's `str` encoder panics there or ends the VM.
 #[inline]
 pub(crate) fn encode_text<'a>(env: Env<'a>, bytes: &[u8]) -> Result<Term<'a>, XqliteError> {
     let mut bin =
-        OwnedBinary::new(bytes.len()).ok_or_else(|| XqliteError::InternalEncodingError {
+        allocate_binary(bytes.len()).ok_or_else(|| XqliteError::InternalEncodingError {
             context: format!(
                 "Failed to allocate {}-byte OwnedBinary for TEXT value",
                 bytes.len()
@@ -580,7 +583,7 @@ pub(crate) unsafe fn sqlite_row_to_elixir_terms(
                     let len = ffi::sqlite3_column_bytes(stmt_ptr, col_idx) as usize;
                     if b_ptr.is_null() {
                         if len == 0 {
-                            let empty_bin = OwnedBinary::new(0).ok_or_else(|| {
+                            let empty_bin = allocate_binary(0).ok_or_else(|| {
                                 XqliteError::InternalEncodingError {
                                     context: "Failed to allocate 0-byte OwnedBinary"
                                         .to_string(),
@@ -596,7 +599,7 @@ pub(crate) unsafe fn sqlite_row_to_elixir_terms(
                         }
                     } else {
                         let data_slice = std::slice::from_raw_parts(b_ptr as *const u8, len);
-                        let mut bin = OwnedBinary::new(len).ok_or_else(|| {
+                        let mut bin = allocate_binary(len).ok_or_else(|| {
                             XqliteError::InternalEncodingError {
                                 context: format!(
                                     "Failed to allocate {len}-byte OwnedBinary for blob"

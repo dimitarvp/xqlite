@@ -1660,40 +1660,58 @@ fn serialize<'a>(
         // Only the unused temp schema has no B-tree yet; the page_count read would create it.
         conn.is_readonly(schema.as_str())
             .map_err(|_no_btree| XqliteError::NoPages)?;
-        let data = handle.busy_flags.own_read(|| {
+        let c_schema = std::ffi::CString::new(schema.as_str())
+            .map_err(|_| XqliteError::NulErrorInString)?;
+        let image = handle.busy_flags.own_read(|| {
             let pages: i64 =
                 conn.pragma_query_value(Some(schema.as_str()), "page_count", |row| {
                     row.get(0)
                 })?;
-            conn.serialize(schema.as_str())
-                .map_err(|out_of_memory| serialize_failure(conn, out_of_memory, pages))
-        })?;
-        let bytes: &[u8] = &data;
-        let mut binary = rustler::OwnedBinary::new(bytes.len()).ok_or_else(|| {
-            XqliteError::InternalEncodingError {
-                context: "failed to allocate binary for serialized database".to_string(),
+            let mut size = 0;
+            // SAFETY: with_conn holds the Mutex, so `handle()` is the live `sqlite3*`.
+            let mut image_with = |flags| unsafe {
+                ffi::sqlite3_serialize(conn.handle(), c_schema.as_ptr(), &mut size, flags)
+            };
+            let shared = image_with(ffi::SQLITE_SERIALIZE_NOCOPY);
+            let copied = if shared.is_null() {
+                image_with(0)
+            } else {
+                null_mut()
+            };
+            // SAFETY: `copied` is NULL or a buffer SQLite allocated for this call alone.
+            let _freed =
+                DropGuard::new(copied, |buffer| unsafe { ffi::sqlite3_free(buffer.cast()) });
+            let image = if shared.is_null() { copied } else { shared };
+            if image.is_null() {
+                return Err(serialize_failure(conn, pages));
             }
+            let size =
+                usize::try_from(size).map_err(|_| XqliteError::InternalEncodingError {
+                    context: format!("sqlite3_serialize answered an image of {size} bytes"),
+                })?;
+            // SAFETY: `image` holds `size` bytes, unchanged until `_freed` or the Mutex goes.
+            let bytes = unsafe { std::slice::from_raw_parts(image, size) };
+            session::to_owned_binary(bytes, "serialized database")
         })?;
-        binary.as_mut_slice().copy_from_slice(bytes);
-        Ok(binary.release(env))
+        Ok(image.release(env))
     })
 }
 
-/// What a NULL from `sqlite3_serialize` means. rusqlite reports every NULL as
+/// What a NULL from `sqlite3_serialize` means. With no code SQLite ran
 /// out of memory; SQLite's own code, fresh after xqlite's `page_count` read,
 /// names the cause SQLite recorded, and no code with no pages is a schema with
 /// none to copy, such as an empty database whose first page SQLite cannot write.
-fn serialize_failure(
-    conn: &Connection,
-    out_of_memory: rusqlite::Error,
-    pages: i64,
-) -> XqliteError {
+fn serialize_failure(conn: &Connection, pages: i64) -> XqliteError {
     // SAFETY: the caller holds the connection Mutex, so `handle()` is the live
     // `sqlite3*` and no other call runs on it.
     let code = unsafe { ffi::sqlite3_extended_errcode(conn.handle()) };
     match (code, pages) {
         (ffi::SQLITE_OK, 0) => XqliteError::NoPages,
-        (ffi::SQLITE_OK, _) => XqliteError::from(out_of_memory),
+        (ffi::SQLITE_OK, _) => XqliteError::SqliteFailure {
+            code: ffi::SQLITE_NOMEM,
+            extended_code: ffi::SQLITE_NOMEM,
+            message: Some("out of memory".to_string()),
+        },
         (code, _) => busy_handler::ffi_rc_to_error(conn, "sqlite3_serialize", code),
     }
 }

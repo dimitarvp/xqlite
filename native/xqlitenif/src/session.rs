@@ -3,6 +3,7 @@ use crate::connection::{self, Orphan, XqliteConn};
 use crate::error::XqliteError;
 use crate::release;
 use crate::transaction::{self, TransactionMode};
+use crate::util::allocate_binary;
 use rusqlite::Connection;
 use rusqlite::session::{ConflictAction, ConflictType, Session};
 use rustler::{Resource, ResourceArc, resource_impl};
@@ -156,11 +157,10 @@ pub(crate) fn to_owned_binary(
     bytes: &[u8],
     context: &str,
 ) -> Result<rustler::OwnedBinary, XqliteError> {
-    let mut binary = rustler::OwnedBinary::new(bytes.len()).ok_or_else(|| {
-        XqliteError::InternalEncodingError {
+    let mut binary =
+        allocate_binary(bytes.len()).ok_or_else(|| XqliteError::InternalEncodingError {
             context: format!("failed to allocate binary for {context}"),
-        }
-    })?;
+        })?;
     binary.as_mut_slice().copy_from_slice(bytes);
     Ok(binary)
 }

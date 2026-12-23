@@ -355,7 +355,7 @@ pub(crate) struct XqliteQueryResult<'a> {
 }
 
 /// Encodes the column names as a list of binaries via the graceful
-/// `encode_text` (fallible `OwnedBinary`) rather than rustler's `str` encoder,
+/// `encode_text` (fallible `allocate_binary`) rather than rustler's `str` encoder,
 /// so an allocation failure surfaces as a structured error instead of aborting
 /// — consistent with the row-value TEXT path.
 fn encode_column_names<'a>(env: Env<'a>, columns: &[String]) -> Result<Term<'a>, XqliteError> {

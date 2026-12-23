@@ -2,6 +2,7 @@ use crate::connection::{self, ChildHandle, Orphan, XqliteConn};
 use crate::error::XqliteError;
 use crate::release;
 use crate::session::to_owned_binary;
+use crate::util::allocate_binary;
 use rusqlite::ffi;
 use rustler::{Resource, ResourceArc, resource_impl};
 use std::mem::DropGuard;
@@ -148,11 +149,10 @@ pub(crate) fn read(
         // `sqlite3_blob_read` writes exactly `actual_len` bytes on SQLITE_OK, so
         // every byte of the uninitialised binary is filled before it can escape;
         // on any error we drop it, never releasing it to the BEAM.
-        let mut binary = rustler::OwnedBinary::new(actual_len).ok_or_else(|| {
-            XqliteError::InternalEncodingError {
+        let mut binary =
+            allocate_binary(actual_len).ok_or_else(|| XqliteError::InternalEncodingError {
                 context: "failed to allocate binary for blob read".to_string(),
-            }
-        })?;
+            })?;
         // SAFETY: `binary` owns `actual_len` writable bytes; `[offset, offset +
         // actual_len)` is in bounds (checked above); `ptr`/`db` are valid under
         // the Mutex.

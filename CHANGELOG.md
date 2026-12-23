@@ -46,6 +46,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the lock file moved to their newest versions: decimal 3.2.1,
   nimble_options 1.2.0, telemetry 1.4.3 and the development tools.
 
+- **The Rust crate allocates its binaries and serializes a database with its
+  own calls.** The next rustler and rusqlite releases change two calls the
+  crate used: rustler 0.39's `OwnedBinary::new` ends the whole VM when the
+  allocation fails, and `Connection::serialize` in rusqlite 0.44 panics when
+  SQLite gives no image and no error code, as for an empty database it cannot
+  write. The crate now calls `enif_alloc_binary` and `sqlite3_serialize`
+  itself, so a value or an image that does not fit in memory stays an error,
+  and `Xqlite.serialize/2` keeps its answers. No function answers anything
+  different.
+
 ### Fixed
 
 - **A `wal_autocheckpoint` write that fails no longer silences the
