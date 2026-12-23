@@ -6,9 +6,10 @@
 
 use crate::cancel::XqliteCancelToken;
 use crate::connection::{CallbackBoxes, ChildHandle, Orphan, XqliteConn};
+use crate::rollback_hook;
 use rusqlite::Connection;
 use rustler::ResourceArc;
-use std::mem::ManuallyDrop;
+use std::mem::{DropGuard, ManuallyDrop};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
@@ -69,9 +70,15 @@ impl Job {
     pub(crate) fn run(self) {
         match self {
             Job::Drain(conn) => conn.release_queued(),
-            Job::Close(mut close) => {
-                let (conn, _boxes, orphans) = &mut *close;
-                for orphan in std::mem::take(orphans) {
+            Job::Close(close) => {
+                let (conn, _boxes, orphans) = *close;
+                // Runs before the boxes are freed: a handle SQLite keeps open loses its hook.
+                let conn = DropGuard::new(conn, |conn| {
+                    if let Err((still_open, _)) = conn.close() {
+                        rollback_hook::remove_callback(&still_open);
+                    }
+                });
+                for orphan in orphans {
                     match orphan {
                         // SAFETY: the job owns the Connection every queued handle was opened on.
                         Orphan::Child(child) => _ = unsafe { child.release(conn.handle()) },

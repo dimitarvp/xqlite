@@ -556,10 +556,12 @@ are used. A handle the garbage collector frees, and a connection dropped without
 `close/1`, are released on xqlite's release thread or by the call that holds the
 connection, never on a normal scheduler. There are three exceptions, all in the
 destructor of a dropped connection, which runs on a normal scheduler: it first
-removes the WAL, progress and update callbacks, which point into the connection's
-own memory (each removal only clears a pointer inside SQLite); it closes the
-connection itself when a panic has left the connection's lock poisoned; and it
-closes the connection itself when the release thread has stopped.
+removes the WAL, progress, update and commit callbacks, which point into the
+connection's own memory (each removal only clears a pointer inside SQLite); it
+closes the connection itself when a panic has left the connection's lock
+poisoned; and it closes the connection itself when the release thread has
+stopped. Those two closes run with the rollback callback off as well, so no
+subscriber hears a transaction they roll back.
 
 The intended usage is still **one connection per process** — a pool of
 independent handles, which is exactly how the Ecto adapter uses xqlite. If you

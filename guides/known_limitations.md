@@ -239,7 +239,8 @@ answers its syntax error.
   rollback-journal mode, any reader of the file), SQLite rolls the write back
   at once, and only the connection's rollback-hook subscribers hear it, as
   `{:xqlite_rollback}`. A connection dropped without `close/1` runs its WAL
-  checkpoint on the release thread. A release finishes after the collection
+  checkpoint on the release thread, and sends the same message from there for a
+  transaction it left open. A release finishes after the collection
   returns, so another connection can meet the handle's lock right after the
   collection. Finalize your write statements, close streams and blobs, and
   close connections with `close/1` yourself.

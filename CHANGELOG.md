@@ -61,8 +61,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A close that SQLite declines leaves the connection as it was.** Before, a
   connection that `Xqlite.close/1` could not close stayed open without its update,
   commit and rollback hooks, its progress handler and its authorizer. It now keeps
-  all of them. `Xqlite.close/1` still sends no `{:xqlite_rollback}` for a
-  transaction it rolls back.
+  all of them.
+
+- **Closing a connection inside a transaction now sends `{:xqlite_rollback}`.**
+  SQLite rolls an open transaction back when its connection closes. Every
+  subscriber of `XqliteNIF.register_rollback_hook/2` now receives one message
+  for that rollback, after `Xqlite.close/1` and after a connection that was
+  dropped without it. The telemetry bridge turns it into
+  `[:xqlite, :hook, :rollback]`. Before, both closes sent nothing. One close
+  still sends nothing: that of a connection whose lock was broken by a panic
+  inside a NIF call.
 
 - **A panic in a resource destructor no longer ends the VM.** rustler 0.39 catches
   it. No such panic is known in xqlite.
@@ -139,9 +147,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an open transaction back and calls the rollback hook, so closing a connection
   inside a transaction would read freed memory. xqlite 0.16.0 used rusqlite
   0.40, which is not affected; the change is what made rusqlite 0.44 safe to
-  take. Every `{:xqlite_commit}` and `{:xqlite_rollback}` message is the same
-  as before, and `Xqlite.close/1` still sends none for the transaction it rolls
-  back.
+  take. Every `{:xqlite_commit}` and `{:xqlite_rollback}` message during a
+  connection's life is the same as before.
 
 ### Fixed
 

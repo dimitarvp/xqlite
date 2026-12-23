@@ -130,7 +130,7 @@ pub(crate) struct XqliteConn {
     pub(crate) wal_hook: WalDispatch,
     pub(crate) update_hook: HookList<UpdateSubscriber>,
     pub(crate) commit_hook: HookList<CommitSubscriber>,
-    pub(crate) rollback_hook: HookList<RollbackSubscriber>,
+    pub(crate) rollback_hook: Arc<HookList<RollbackSubscriber>>,
 
     /// Multi-subscriber dispatch on SQLite's single
     /// `sqlite3_progress_handler` slot. Owned directly (no box
@@ -299,8 +299,8 @@ impl Drop for ConnGuard<'_> {
 
 impl Drop for XqliteConn {
     /// Hands the connection to the release thread once the WAL hook, the progress
-    /// handler and the update, commit and rollback hooks into this struct are off. A
-    /// poisoned slot stays where it is and closes in the field's own drop.
+    /// handler and the update and commit hooks into this struct are off. A close that runs
+    /// in here instead, a poisoned slot's by the field's own drop, must not send (`hook_util`).
     fn drop(&mut self) {
         if let Ok(slot) = self.conn.get_mut()
             && let Some(conn) = slot.take()
@@ -312,19 +312,19 @@ impl Drop for XqliteConn {
                 ffi::sqlite3_progress_handler(conn.handle(), 0, None, std::ptr::null_mut());
                 ffi::sqlite3_update_hook(conn.handle(), None, std::ptr::null_mut());
                 ffi::sqlite3_commit_hook(conn.handle(), None, std::ptr::null_mut());
-                ffi::sqlite3_rollback_hook(conn.handle(), None, std::ptr::null_mut());
             }
             let orphans = std::mem::take(&mut *self.queue());
-            let boxes = std::mem::take(&mut self.callback_boxes);
+            let mut boxes = std::mem::take(&mut self.callback_boxes);
+            boxes.rollback_hook = Some(Arc::clone(&self.rollback_hook));
             let close = release::Job::Close(Box::new((conn, boxes, orphans)));
-            if let Err(job) = release::send(close) {
-                job.run();
+            if let Err(release::Job::Close(close)) = release::send(close) {
+                rollback_hook::remove_callback(&close.0);
+                release::Job::Close(close).run();
             }
         } else if let Err(poisoned) = self.conn.get_mut()
             && let Some(conn) = poisoned.into_inner()
         {
-            // SAFETY: as above. The field's drop would call the hook if it ends a transaction.
-            unsafe { ffi::sqlite3_rollback_hook(conn.handle(), None, std::ptr::null_mut()) };
+            rollback_hook::remove_callback(conn);
         }
     }
 }
@@ -337,6 +337,7 @@ impl Drop for XqliteConn {
 pub(crate) struct CallbackBoxes {
     pub(crate) busy: AtomicPtr<BusySlotState>,
     pub(crate) authorizer: AtomicPtr<AuthorizerState>,
+    pub(crate) rollback_hook: Option<Arc<HookList<RollbackSubscriber>>>,
 }
 
 impl Drop for CallbackBoxes {
@@ -414,7 +415,7 @@ pub(crate) fn handle_open_result(
                 wal_hook: WalDispatch::new(),
                 update_hook: HookList::new(),
                 commit_hook: HookList::new(),
-                rollback_hook: HookList::new(),
+                rollback_hook: Arc::new(HookList::new()),
                 progress_dispatch: ProgressDispatch::new(),
             });
 
@@ -472,7 +473,7 @@ pub(crate) fn close_connection(handle: &ResourceArc<XqliteConn>) -> Result<(), X
             // other thread is inside a `sqlite3_*` call on this handle, and
             // every registered cell holds null or a handle opened on it.
             unsafe { handle.release_children(conn.handle())? };
-            free_handle(handle, &mut conn_guard)
+            free_handle(&mut conn_guard)
         }
     }
 }
@@ -481,18 +482,13 @@ pub(crate) fn close_connection(handle: &ResourceArc<XqliteConn>) -> Result<(), X
 /// would discard it inside rusqlite's `Drop`. A refused close hands the
 /// connection back, so it goes into the slot again and can be closed later;
 /// its children are gone either way, the drain having run first.
-fn free_handle(handle: &XqliteConn, slot: &mut Option<Connection>) -> Result<(), XqliteError> {
+fn free_handle(slot: &mut Option<Connection>) -> Result<(), XqliteError> {
     match slot.take() {
         None => Ok(()),
-        // SAFETY: the Mutex is held and `handle` owns the list. The close could call the hook.
-        Some(conn) => unsafe {
-            ffi::sqlite3_rollback_hook(conn.handle(), None, std::ptr::null_mut());
-            conn.close().map_err(|(conn, err)| {
-                rollback_hook::install_callback(&conn, &handle.rollback_hook);
-                *slot = Some(conn);
-                XqliteError::from(err)
-            })
-        },
+        Some(conn) => conn.close().map_err(|(conn, err)| {
+            *slot = Some(conn);
+            XqliteError::from(err)
+        }),
     }
 }
 
@@ -629,7 +625,7 @@ mod tests {
         };
         assert_eq!(rc, ffi::SQLITE_OK);
 
-        let refused = free_handle(&handle, &mut slot);
+        let refused = free_handle(&mut slot);
         assert!(matches!(refused, Err(XqliteError::DatabaseBusy { .. })));
 
         let conn = slot.as_ref().expect("the connection SQLite kept open");
@@ -643,8 +639,21 @@ mod tests {
             )
         };
         assert_eq!(rc, ffi::SQLITE_OK);
-        assert!(std::ptr::eq(hook_argument.cast(), &handle.rollback_hook));
-        assert!(free_handle(&handle, &mut slot).is_ok() && slot.is_none());
+        assert!(std::ptr::eq(hook_argument.cast(), &*handle.rollback_hook));
+        assert!(free_handle(&mut slot).is_ok() && slot.is_none());
+    }
+
+    #[test]
+    fn a_declined_close_job_takes_the_rollback_hook_off() {
+        let conn = Connection::open_in_memory().expect("a connection");
+        std::mem::forget(conn.prepare("SELECT 1").expect("a statement"));
+        // SAFETY: SQLite declines to close `db` while the forgotten statement lives.
+        unsafe {
+            let (db, list) = (conn.handle(), HookList::new());
+            rollback_hook::install_callback(&conn, &list);
+            release::Job::Close(Box::new((conn, CallbackBoxes::default(), vec![]))).run();
+            assert!(ffi::sqlite3_rollback_hook(db, None, std::ptr::null_mut()).is_null());
+        }
     }
 
     struct CountOnDrop(Arc<BusySlotFlags>, Arc<AtomicUsize>);
@@ -684,7 +693,7 @@ mod tests {
             wal_hook: WalDispatch::new(),
             update_hook: HookList::new(),
             commit_hook: HookList::new(),
-            rollback_hook: HookList::new(),
+            rollback_hook: Arc::new(HookList::new()),
             progress_dispatch: ProgressDispatch::new(),
         }
     }
@@ -728,8 +737,7 @@ mod tests {
         assert!(matches!(next, Err(TryLockError::Poisoned(_))));
     }
 
-    #[test]
-    fn a_poisoned_connection_closes_with_its_rollback_hook_off() {
+    fn drop_inside_a_transaction(panics: bool) {
         static CALLS: AtomicUsize = AtomicUsize::new(0);
         extern "C" fn count_call(_: *mut std::ffi::c_void) {
             CALLS.fetch_add(1, Ordering::SeqCst);
@@ -742,11 +750,16 @@ mod tests {
             let null = std::ptr::null_mut();
             // SAFETY: the lock is held, and the hook reads no argument.
             unsafe { ffi::sqlite3_rollback_hook(conn.handle(), Some(count_call), null) };
-            panic!("a call that panics");
+            assert!(!panics, "a call that panics");
         }));
-        assert!(poisoned.is_err() && handle.conn.is_poisoned());
+        assert!(poisoned.is_err() == panics && handle.conn.is_poisoned() == panics);
         drop(handle);
         assert_eq!(CALLS.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_close_in_the_destructor_has_the_rollback_hook_off() {
+        _ = [true, false].map(drop_inside_a_transaction);
     }
 
     #[test]

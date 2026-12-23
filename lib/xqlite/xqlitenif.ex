@@ -633,8 +633,7 @@ defmodule XqliteNIF do
   `{:error, {:database_busy, %{code: 5, retry: :none}}}`. The children are
   finalized before the handle is freed, so that answer never means "nothing
   happened": every statement, stream and blob is gone, and the connection —
-  still open — can be closed again, and should be: it has lost its update, commit and rollback
-  hooks, its progress handler and its authorizer, while its WAL hook and busy handler stay (see
+  still open, with its hooks and its authorizer — can be closed again, and should be (see
   `Xqlite.close/1`). Only a statement or backup a loaded extension keeps open makes SQLite
   decline; the answer is SQLite's own, passed on rather than discarded.
 
@@ -2018,10 +2017,13 @@ defmodule XqliteNIF do
       {:xqlite_rollback}
 
   A `commit/1` that fails on a deferred foreign key or a lock, and a constraint
-  error under `ABORT`, roll nothing back and send nothing; neither does
-  `close/1` when it rolls an open transaction back. In autocommit mode a write
+  error under `ABORT`, roll nothing back and send nothing. In autocommit mode a write
   whose own commit fails as its statement or blob ends is rolled back whole by
   SQLite and sends it too, from whichever call or thread ended it.
+
+  A connection that closes inside an open transaction sends it too, by `close/1` or once
+  it is dropped without `close/1`. Only one whose lock a panic in a NIF call broke, so that
+  `close/1` answers `{:error, {:lock_error, message}}`, is rolled back without a message.
 
   Note: SQLite does not invoke this callback for `ROLLBACK TO
   SAVEPOINT` operations — only for outer-transaction rollbacks.

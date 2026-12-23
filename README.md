@@ -184,7 +184,7 @@ Each subscriber gets its own handle, and removing one leaves the others in place
 :ok = XqliteNIF.unregister_wal_hook(conn, wal_handle)
 ```
 
-Every hook takes any number of subscribers. The commit hook only watches: it never stops a commit. No rollback message comes for `ROLLBACK TO` a savepoint, for a failed commit that leaves its transaction open, or for the rollback that `Xqlite.close/1` does.
+Every hook takes any number of subscribers. The commit hook only watches: it never stops a commit. A connection that closes inside a transaction sends the rollback message too. None comes for `ROLLBACK TO` a savepoint or for a failed commit that leaves its transaction open.
 
 SQLite gives each connection one WAL callback, and its automatic checkpoint uses it. xqlite takes that callback for WAL subscribers and runs the checkpoint itself, at the `wal_autocheckpoint` threshold (1000 pages unless you change it). Set the threshold with `Xqlite.Pragma.put/3`. A `PRAGMA wal_autocheckpoint = N` statement run as SQL puts SQLite's own callback back: WAL subscribers hear nothing more until `Xqlite.Pragma.put/3` writes the threshold again, and `Xqlite.Pragma.get/2` and `XqliteNIF.get_pragma/2` keep answering xqlite's threshold while SQLite checkpoints at the N the statement set, or never for 0 or less.
 

@@ -138,7 +138,7 @@ per-connection, so it takes no `conn`.
 | Event | Fires when | Metadata (every key, and the measurements named) |
 |---|---|---|
 | `[:xqlite, :hook, :commit]` | a transaction commits on the bridged connection | `:conn`, `:tag` |
-| `[:xqlite, :hook, :rollback]` | a transaction rolls back | `:conn`, `:tag` |
+| `[:xqlite, :hook, :rollback]` | a transaction rolls back, also when closing the connection ends it | `:conn`, `:tag` |
 | `[:xqlite, :hook, :update]` | SQLite reports a row change to the update hook (`XqliteNIF.register_update_hook/2` says which it does not) | `:conn`, `:tag`, `:action`, `:db_name`, `:table`, `:rowid`; `:db_name` and `:table` hold the names' bytes, which need not be UTF-8: a handler that treats them as strings checks them first (`String.valid?/1`), since the `telemetry` library detaches a handler that raises |
 | `[:xqlite, :hook, :wal]` | a commit appends frames to the WAL | `:conn`, `:tag`, `:db_name`, the name's bytes, which need not be UTF-8 (check it as for `:update`); measurement `pages` |
 | `[:xqlite, :hook, :progress]` | every `n`th SQLite VM step | `:conn`, `:tag`, `:hook_tag`; measurements `count`, `elapsed` |

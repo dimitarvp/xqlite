@@ -646,9 +646,7 @@ defmodule Xqlite do
   `{:error, {:database_busy, %{code: 5, retry: :none}}}`. The drain has
   already run by then, so that answer never means "nothing happened": every
   prepared statement, stream and blob is finalized, and the connection —
-  still open — can be closed again, and should be: rusqlite removed its update, commit and
-  rollback hooks, its progress handler (progress hooks, cancel tokens) and its authorizer (your
-  deny list) before asking SQLite to close. Only a
+  still open, with its hooks and its authorizer — can be closed again, and should be. Only a
   statement or backup a loaded extension keeps open makes SQLite decline; it is
   SQLite's own report, passed on rather than discarded.
 
@@ -3355,7 +3353,7 @@ defmodule Xqlite do
   foreign key or a lock, and a constraint error under the default `ABORT`,
   roll nothing back, so neither sends `{:xqlite_rollback}` to
   `XqliteNIF.register_rollback_hook/2` subscribers; a rollback SQLite
-  performs itself (`INSERT OR ROLLBACK`, a cancelled write, an autocommit write
+  performs itself (`INSERT OR ROLLBACK`, a cancelled write, a close, an autocommit write
   whose own commit fails as its statement or blob ends) sends it without
   passing through here. The rows a `RETURNING` write hands out describe changes
   final only once it commits: a write still running after a rollback keeps
