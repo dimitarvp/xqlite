@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **The check that the NIF library unwinds on a panic reads a stripped ELF
+  library.** On a machine whose cargo profile strips release libraries
+  (`strip = "symbols"`), `scripts/panic_strategy.exs` found no symbols with
+  `nm -u`, said that the library aborts on a panic, and `mix verify`
+  stopped there. An ELF library is now read with `nm -D -u`, through its
+  dynamic symbol table, which stripping leaves in place; a Mach-O library
+  is still read with `nm -u` and a `.dll` with `objdump -p`. When the tool
+  itself fails, the message names the arguments it was run with.
+
 ## [0.16.0] - 2026-10-21
 
 ### Added

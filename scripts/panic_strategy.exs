@@ -6,9 +6,11 @@
 # guard only works while panics unwind, and a machine-wide cargo profile can
 # turn unwinding off without changing a line of this repository.
 #
-# What proves unwinding depends on the library family, and the file name says
-# which one it is. An ELF or Mach-O library links the unwinding runtime, so
-# `_Unwind_RaiseException` is among the undefined symbols `nm -u` lists. A
+# What proves unwinding depends on the library family, which the file name and
+# the first four bytes tell. An ELF or Mach-O library links the unwinding
+# runtime, so `_Unwind_RaiseException` is among the undefined symbols `nm -u`
+# lists. An ELF library is read with `-D`, through its dynamic symbol table: a
+# stripped one keeps its undefined symbols only there. A
 # Windows `.dll` built with MSVC has no symbol table for `nm` to read and
 # unwinds through Windows exceptions instead: the import table `objdump -p`
 # prints names `_CxxThrowException` and `__CxxFrameHandler3`.
@@ -42,6 +44,8 @@ defmodule PanicStrategy do
     tool_names: "nm or llvm-nm"
   }
 
+  @elf_family %{@symbol_family | arguments: ["-D", "-u"]}
+
   def main([]) do
     fail(2, "usage: elixir scripts/panic_strategy.exs <library> [<library> ...]")
   end
@@ -70,10 +74,15 @@ defmodule PanicStrategy do
   end
 
   defp family(library) do
-    case Path.extname(library) do
-      ".dll" -> @windows_family
-      _other -> @symbol_family
+    case {Path.extname(library), elf?(library)} do
+      {".dll", _elf} -> @windows_family
+      {_other, true} -> @elf_family
+      {_other, false} -> @symbol_family
     end
+  end
+
+  defp elf?(library) do
+    File.open(library, [:read], &IO.binread(&1, 4)) == {:ok, <<0x7F, "ELF">>}
   end
 
   defp read_and_judge(library, family) do
@@ -142,7 +151,7 @@ defmodule PanicStrategy do
   defp read_markers(tool, library, family) do
     case System.cmd(tool, family.arguments ++ [library], stderr_to_stdout: true) do
       {output, 0} -> verdict(tool, library, family, output)
-      {output, code} -> {:error, tool_failed_message(tool, library, code, output)}
+      {output, code} -> {:error, tool_failed_message(tool, library, family, code, output)}
     end
   end
 
@@ -169,9 +178,9 @@ defmodule PanicStrategy do
     """
   end
 
-  defp tool_failed_message(tool, library, code, output) do
+  defp tool_failed_message(tool, library, family, code, output) do
     """
-    #{tool} failed on #{library} (exit #{code}).
+    #{tool} #{Enum.join(family.arguments, " ")} #{library} failed (exit #{code}).
 
     Nothing was read, so nothing was checked. What it printed:
     #{indent(output)}
