@@ -535,6 +535,60 @@ defmodule Xqlite.StrictTableTest do
         assert :ok = NIF.close(conn)
       end
     end
+
+    test "a table with thousands of blanks after a closing parenthesis converts", %{conn: conn} do
+      columns = "(a INTEGER CHECK (a > 0)" <> String.duplicate(" ", 6000) <> ")"
+      assert :ok = NIF.execute_batch(conn, "CREATE TABLE t " <> columns)
+
+      assert :ok = Xqlite.enable_strict_table(conn, "t")
+      assert strict?(conn, "t")
+
+      assert {:ok, ~s|CREATE TABLE "t" | <> columns <> " STRICT"} ==
+               Xqlite.get_create_sql(conn, "t")
+    end
+
+    property "a table converts whatever stands between the tokens of its CREATE TABLE" do
+      check all({option, sql} <- hostile_create_table(), max_runs: 2000) do
+        assert {:ok, conn} = NIF.open_in_memory(":memory:")
+        assert :ok = NIF.execute_batch(conn, sql)
+        assert {:ok, stored} = Xqlite.get_create_sql(conn, "t")
+        assert {:ok, columns} = NIF.query(conn, "PRAGMA table_info(t)", [])
+        {answer, strict, rewritten} = strict_outcome(option, stored)
+
+        assert Xqlite.enable_strict_table(conn, "t") == answer
+        assert strict?(conn, "t") == strict
+        assert Xqlite.get_create_sql(conn, "t") == {:ok, rewritten}
+        assert NIF.query(conn, "PRAGMA table_info(t)", []) == {:ok, columns}
+        assert :ok = NIF.close(conn)
+      end
+    end
+
+    property "a stored text ending in blanks or in STRICT converts with one STRICT" do
+      check all(
+              lead <- gap([blanks()], 0),
+              option <- StreamData.member_of(["", "STRICT", "strict", "Strict"]),
+              trail <- gap([blanks()], 0),
+              max_runs: 2000
+            ) do
+        assert {:ok, conn} = NIF.open_in_memory(":memory:")
+
+        assert :ok =
+                 NIF.execute_batch(conn, """
+                 CREATE TABLE t (a INTEGER);
+                 PRAGMA writable_schema = ON;
+                 UPDATE sqlite_master SET sql = sql || '#{lead <> option <> trail}';
+                 PRAGMA writable_schema = OFF;
+                 """)
+
+        assert :ok = Xqlite.enable_strict_table(conn, "t")
+        assert strict?(conn, "t")
+
+        assert {:ok, ~s|CREATE TABLE "t" (a INTEGER)| <> strict_ending(option, lead, trail)} ==
+                 Xqlite.get_create_sql(conn, "t")
+
+        assert :ok = NIF.close(conn)
+      end
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -1553,6 +1607,62 @@ defmodule Xqlite.StrictTableTest do
     |> StreamData.list_of(min_length: 1, max_length: 20)
     |> StreamData.map(&List.to_string/1)
   end
+
+  defp hostile_create_table do
+    gen all(
+          option <- StreamData.member_of(["", "STRICT", "WITHOUT ROWID"]),
+          recased <- ascii_case_variant(option),
+          column <- hostile_name(),
+          literal <- hostile_name(),
+          sql <-
+            (create_table_tokens(column, literal) ++ String.split(recased))
+            |> Enum.map(&spaced/1)
+            |> StreamData.fixed_list()
+        ) do
+      {option, Enum.join(sql)}
+    end
+  end
+
+  defp create_table_tokens(column, literal) do
+    name = quoted(column)
+    string = "'" <> String.replace(literal, "'", "''") <> "'"
+
+    ["CREATE", "TABLE", ~s|"t"|, "(", name, "INTEGER", "PRIMARY", "KEY", "CHECK", "(", name] ++
+      ["<>", string, ")", ",", quoted(column <> "2"), "TEXT", "DEFAULT", "(", string, ")", ")"]
+  end
+
+  defp spaced(token) when token in ["(", ")", ","], do: spaced(token, 0)
+  defp spaced(token), do: spaced(token, 1)
+
+  defp spaced(token, min_length),
+    do: StreamData.map(gap([blanks(), sql_comment()], min_length), &(token <> &1))
+
+  defp gap(pieces, min_length) do
+    pieces
+    |> StreamData.one_of()
+    |> StreamData.list_of(min_length: min_length, max_length: 2)
+    |> StreamData.map(&Enum.join/1)
+  end
+
+  defp blanks do
+    StreamData.frequency([
+      {9, whitespace_gap()},
+      {1, StreamData.constant(String.duplicate(" ", 6000))}
+    ])
+  end
+
+  defp sql_comment do
+    StreamData.bind(hostile_name(), &StreamData.member_of(["/*#{&1}*/", "--#{&1}\n"]))
+  end
+
+  defp strict_outcome("", stored), do: {:ok, true, stored <> " STRICT"}
+  defp strict_outcome("STRICT", stored), do: {:ok, true, stored}
+
+  defp strict_outcome("WITHOUT ROWID", stored),
+    do: {{:error, {:without_rowid_unsupported, "t"}}, false, stored}
+
+  defp strict_ending(option, _lead, _trail) when option in ["", "STRICT"], do: " STRICT"
+  defp strict_ending(recased, lead, trail), do: lead <> recased <> trail
 
   defp declared_type do
     StreamData.one_of([

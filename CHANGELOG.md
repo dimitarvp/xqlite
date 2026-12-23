@@ -37,6 +37,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`Xqlite.enable_strict_table/2` converts a table however much blank space
+  follows a closing parenthesis in its stored `CREATE TABLE`.** The rebuild
+  added `STRICT` to that text with a regular expression whose running time
+  grew with the square of a run of blanks. A table with thousands of blanks
+  after a closing parenthesis, such as the one that ends a `CHECK`, made the
+  call raise `SystemLimitError` on Elixir 1.20.5. The rebuild now works from
+  the end of the text, without a regular expression, and such a table
+  converts.
+
 - **A deny list SQLite did not install is no longer kept.**
   `set_authorizer/2` and `remove_authorizer/1` stored the caller's list
   before they installed the authorizer. Had SQLite rejected the install, the

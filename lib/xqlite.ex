@@ -1151,8 +1151,21 @@ defmodule Xqlite do
 
   defp strict_create_sql(create_sql, tmp_name) do
     create_sql
-    |> String.replace(~r/\)\s*(STRICT)?\s*$/, ") STRICT")
+    |> put_strict_option()
     |> rename_table_token(tmp_name)
+  end
+
+  defp put_strict_option(create_sql) do
+    definition =
+      create_sql
+      |> String.trim_trailing()
+      |> String.replace_suffix("STRICT", "")
+      |> String.trim_trailing()
+
+    case String.ends_with?(definition, ")") do
+      true -> definition <> " STRICT"
+      false -> create_sql
+    end
   end
 
   # sqlite_master keeps the CREATE TABLE statement exactly as it was written,
