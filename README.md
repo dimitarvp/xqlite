@@ -46,7 +46,7 @@ To build from source, on a platform without a binary or by choice, set `XQLITE_B
 XQLITE_BUILD=true mix deps.compile xqlite
 ```
 
-A source build needs Rust 1.91 or newer. It also needs `{:rustler, "~> 0.38.0"}` in your own deps: xqlite declares Rustler as an optional dependency, which [Mix](https://hexdocs.pm/mix/Mix.Tasks.Deps.html) does not add to the projects that depend on xqlite, and [RustlerPrecompiled](https://hexdocs.pm/rustler_precompiled/precompilation_guide.html) needs Rustler to build.
+A source build needs Rust 1.100 or newer and libclang, which generates the bindings of SQLite's session extension while the crate builds. It also needs `{:rustler, "~> 0.38.0"}` in your own deps: xqlite declares Rustler as an optional dependency, which [Mix](https://hexdocs.pm/mix/Mix.Tasks.Deps.html) does not add to the projects that depend on xqlite, and [RustlerPrecompiled](https://hexdocs.pm/rustler_precompiled/precompilation_guide.html) needs Rustler to build.
 
 ## Quickstart
 

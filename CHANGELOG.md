@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A source build needs Rust 1.100.** The crate's `rust-version` moves
+  from 1.91 to 1.100, the release that made `core::mem::DropGuard`
+  stable; the crate's cleanups use it from this version on. The
+  precompiled binaries are not affected: only a build from source
+  (`XQLITE_BUILD=true`, or a target without a precompiled binary) needs
+  the newer toolchain. The README now also says that a source build needs
+  libclang, which was true before and written nowhere.
+
 - **The check that the NIF library unwinds on a panic reads a stripped ELF
   library.** On a machine whose cargo profile strips release libraries
   (`strip = "symbols"`), `scripts/panic_strategy.exs` found no symbols with

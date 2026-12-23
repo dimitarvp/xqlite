@@ -23,9 +23,10 @@ here is optional on a bump that changes the bundled SQLite version.
 
    That number is a metadata-wide maximum — an upper bound, not a
    proof. If it moved, confirm it with a build on that toolchain,
-   then update `rust-version` in `native/xqlitenif/Cargo.toml`, the
-   toolchain sentence in the README and in its STE draft, and add a
-   CHANGELOG line.
+   then update `rust-version` in `native/xqlitenif/Cargo.toml` and the
+   toolchain sentence in the README, and add a CHANGELOG line. A source
+   build also needs libclang: the `session` feature generates SQLite's
+   bindings while the crate builds.
 3. **Expect `error.rs` to break first.** rusqlite's error enum is the
    historical breakage point (e.g. `Error::Utf8Error` gaining a
    field, `From<ValueRef>` becoming `TryFrom`). Fix the

@@ -3,7 +3,7 @@ name = "xqlitenif"
 version = "0.16.0"
 authors = ["Dimitar Panayotov <mitko.p@gmail.com>"]
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.100"
 
 [lib]
 name = "xqlitenif"
