@@ -20,10 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **The bundled SQLite is 3.55.0.** It moves from 3.53.2, with rusqlite from 0.40.2
-  to 0.44.0 and the rustler crate from 0.38.0 to 0.39.0. The crate now sets
-  `SQLITE_ENABLE_MEMORY_MANAGEMENT` itself, because the newer libsqlite3-sys no
-  longer does: at a heap limit SQLite still frees cached pages before it reports
-  that memory ran out. A source build needs the same Rust as before, 1.100. SQLite
+  to 0.44.0 and the rustler crate from 0.38.0 to 0.39.0. SQLite is now
+  built without `SQLITE_ENABLE_MEMORY_MANAGEMENT`, so the page caches of a process's
+  connections no longer share one lock. The two heap limits change with it: SQLite no
+  longer frees cached pages for them. `soft_heap_limit` only stops the caches from
+  growing. At `hard_heap_limit` a call, even a plain read, returns
+  `{:error, {:sqlite_failure, 7, 7, _}}` where SQLite used to free cached pages and go
+  on. If you set a hard limit, set a `soft_heap_limit` below it, or give the
+  connections a smaller `:cache_size`. The documentation of `Xqlite.Pragma` has the
+  details. A source build needs the same Rust as before, 1.100. SQLite
   3.55 itself answers some calls differently:
   - The largest `mmap_size` is 64 GiB (68 719 476 736 bytes) instead of
     2 147 418 112 bytes, in `Xqlite.Pragma.put/3` and in the open options.

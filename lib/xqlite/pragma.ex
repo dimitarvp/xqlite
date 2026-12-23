@@ -31,6 +31,19 @@ defmodule Xqlite.Pragma do
   answers the limit already in force and changes nothing. A small hard limit is
   therefore permanent for the life of the process, and everything that
   allocates after it fails with an out-of-memory error.
+
+  Neither limit makes SQLite free the pages its connections have cached:
+
+    * `soft_heap_limit` is stored and read back, and every cached page stays.
+      What it does is stop the caches from growing: at the limit, a connection
+      that needs a page reuses one of its own, if it can, instead of allocating.
+    * At `hard_heap_limit` the allocation fails, and even a plain read answers
+      `{:error, {:sqlite_failure, 7, 7, message}}`. `Xqlite.open/2` lets each
+      connection cache 64 MB unless `:cache_size` says less, so the caches
+      alone can reach a hard limit. A `soft_heap_limit` below the hard one
+      stops them first.
+
+  `Xqlite.shrink_memory/1` frees the cached pages one connection is not using.
   """
 
   alias Xqlite.PragmaSpec

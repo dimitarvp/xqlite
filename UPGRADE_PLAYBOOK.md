@@ -44,9 +44,11 @@ here is optional on a bump that changes the bundled SQLite version.
    - `ENABLE_STMT_SCANSTATUS` present (explain_analyze needs it; set
      via the cargo `[env]` section, and cargo must run from the crate
      directory, not via `--manifest-path`).
-   - `ENABLE_MEMORY_MANAGEMENT` present (set the same way: without it an
-     allocation at a heap limit fails where SQLite would have freed cached
-     pages; `test/nif/serialize_out_of_memory_test.exs` guards it).
+   - `ENABLE_MEMORY_MANAGEMENT` ABSENT (with it, the page caches of all
+     connections in a process form one group behind one lock; without it,
+     each cache is its own group and has no such lock. The price: SQLite
+     frees no cached page at a heap limit. `test/heap_limits_test.exs`
+     fails if the option is back).
    - `ENABLE_API_ARMOR` present (the safety net under the raw FFI
      paths — never remove).
    - `THREADSAFE=1` present (the shared-globals contention story in

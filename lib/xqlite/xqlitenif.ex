@@ -88,6 +88,9 @@ defmodule XqliteNIF do
 
   @version Mix.Project.config()[:version]
 
+  # SQLite's build flags live in this file, and Mix rebuilds the crate only for files it tracks.
+  @external_resource Path.join(__DIR__, "../../native/xqlitenif/.cargo/config.toml")
+
   use RustlerPrecompiled,
     otp_app: :xqlite,
     crate: "xqlitenif",
