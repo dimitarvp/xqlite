@@ -203,7 +203,7 @@ jobs:
         run: cargo test
 
   # GitHub hands out few macOS runners at a time and cancels a job that has
-  # waited about 25 minutes for one, so the macOS entries run two at a time.
+  # waited about 25 minutes for one, so the macOS entries run one at a time.
   test_macos:
     name: Tests
     runs-on: ${{ matrix.os }}
@@ -211,7 +211,7 @@ jobs:
     needs: format_and_lint
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         os: [macos-latest]
         elixir: *elixir_versions
