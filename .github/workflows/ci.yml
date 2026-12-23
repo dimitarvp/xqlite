@@ -136,26 +136,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-2022]
-        elixir: ["1.17", "1.18", "1.19", "1.20"]
-        otp: ["26", "27", "28", "29"]
+        os: [ubuntu-latest, windows-2022]
+        elixir: &elixir_versions ["1.18", "1.19", "1.20"]
+        otp: &otp_versions ["27", "28", "29"]
         rust: ["stable"]
-        # Official pairs only (compatibility-and-deprecations): 1.17/1.18
-        # top out at OTP 27, 1.19 at 28; 1.20 supports 27-29 (not 26).
-        exclude:
+        # Official pairs only (compatibility-and-deprecations): 1.18 tops
+        # out at OTP 27, 1.19 at 28; 1.20 supports 27-29.
+        exclude: &unofficial_pairs
           - otp: "28"
             elixir: "1.18"
-          - otp: "28"
-            elixir: "1.17"
-          - otp: "29"
-            elixir: "1.17"
           - otp: "29"
             elixir: "1.18"
           - otp: "29"
             elixir: "1.19"
-          - otp: "26"
-            elixir: "1.20"
-    steps:
+    steps: &test_steps
       - name: Checkout code
         uses: actions/checkout@v6
 
@@ -207,6 +201,58 @@ jobs:
           (matrix.os == 'macos-latest' || matrix.os == 'windows-2022')
         working-directory: native/xqlitenif
         run: cargo test
+
+  # GitHub hands out few macOS runners at a time and cancels a job that has
+  # waited about 25 minutes for one, so the macOS entries run two at a time.
+  test_macos:
+    name: Tests
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    needs: format_and_lint
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        os: [macos-latest]
+        elixir: *elixir_versions
+        otp: *otp_versions
+        rust: ["stable"]
+        exclude: *unofficial_pairs
+    steps: *test_steps
+
+  rust_floor:
+    name: Rust floor
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: format_and_lint
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ env.DEFAULT_ELIXIR }}
+          otp-version: ${{ env.DEFAULT_OTP }}
+
+      - name: Read the floor from Cargo.toml
+        id: floor
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' native/xqlitenif/Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up the floor's Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.floor.outputs.version }}
+
+      - name: Restore Rust (Cargo) cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/xqlitenif
+          prefix-key: "v0-rust-floor-${{ runner.os }}"
+
+      - name: Build and test the crate on the floor
+        working-directory: native/xqlitenif
+        run: cargo test --locked
 
   coverage:
     name: Coverage

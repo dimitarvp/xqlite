@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: Elixir 1.18 is required, and OTP 26 is no longer tested.**
+  `mix.exs` asks for `~> 1.18`, where it asked for `~> 1.17`. The oldest
+  pair CI runs is Elixir 1.18 on OTP 27; Elixir 1.17 and OTP 26 left its
+  matrix. The precompiled binaries are built for NIF version 2.17 as
+  before and still load on OTP 26. CI now also builds and tests the Rust
+  crate on the toolchain `rust-version` names, the floor of a source build.
+
 - **A source build needs Rust 1.100.** The crate's `rust-version` moves
   from 1.91 to 1.100, the release that made `core::mem::DropGuard`
   stable; the crate's cleanups use it from this version on. The

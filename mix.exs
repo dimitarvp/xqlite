@@ -7,7 +7,7 @@ defmodule Xqlite.MixProject do
     [
       app: :xqlite,
       version: "0.16.0",
-      elixir: "~> 1.17",
+      elixir: "~> 1.18",
       name: @name,
       start_permanent: Mix.env() == :prod,
       docs: docs(),
