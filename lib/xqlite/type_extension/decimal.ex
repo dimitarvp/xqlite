@@ -42,9 +42,10 @@ if Code.ensure_loaded?(Decimal) do
         more, the coefficient's digits when the exponent is negative and
         still leaves a whole part, and otherwise the leading zero plus the
         places after the point. 6178 is xqlite's own ceiling on every
-        supported `:decimal` version: `Decimal.to_string/2` raises there on
-        3.x and renders any length on 2.x, and rejecting at one fixed point
-        keeps the answer the same on both.
+        supported `:decimal` version: `Decimal.to_string/2` raises past
+        6178 digits from 3.0.0 to 3.2.0 and past 6179 from 3.2.1 on, and it
+        renders any length on 2.x; rejecting at one fixed point keeps the
+        answer the same on all of them.
 
     Everything within the ceiling is written exactly as
     `Decimal.to_string(d, :normal)` writes it.

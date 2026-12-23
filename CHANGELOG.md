@@ -35,6 +35,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is still read with `nm -u` and a `.dll` with `objdump -p`. When the tool
   itself fails, the message names the arguments it was run with.
 
+- **rustler_precompiled 0.10.1 or newer is required.** The requirement
+  moves from `~> 0.8` to `~> 0.10 and >= 0.10.1`, and the lock file from
+  0.9.0 to 0.10.1. By its own changelog, 0.9.0 no longer removed an
+  existing library file before it extracted a new one over it, which can
+  crash a VM that has the old file loaded (corrected in 0.10.0), and its
+  download of a precompiled binary failed with
+  `{:header_too_long, {:max, 10240}}` on the longer headers GitHub's
+  redirects carry since (corrected in 0.10.1). The other Hex packages in
+  the lock file moved to their newest versions: decimal 3.2.1,
+  nimble_options 1.2.0, telemetry 1.4.3 and the development tools.
+
 ### Fixed
 
 - **A `wal_autocheckpoint` write that fails no longer silences the

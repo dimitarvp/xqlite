@@ -148,7 +148,7 @@ defmodule Xqlite.TypeExtension.DecimalTest do
       end
     end
 
-    property "a shape at the ceiling is refused exactly when the library raises" do
+    property "a shape at the ceiling is refused exactly when it renders past it" do
       check all(
               extra <- StreamData.integer(-8..8),
               exp <- StreamData.integer(-3..3),
@@ -165,7 +165,6 @@ defmodule Xqlite.TypeExtension.DecimalTest do
           {:error, {:too_many_digits, %{digits: counted, maximum: @ceiling}}} ->
             assert counted == rendered_digits(d)
             assert counted > @ceiling
-            assert_raise ArgumentError, fn -> Decimal.to_string(d, :normal) end
         end
       end
     end

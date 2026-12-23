@@ -55,7 +55,7 @@ defmodule Xqlite.MixProject do
   defp deps do
     [
       {:rustler, "~> 0.38.0", optional: true},
-      {:rustler_precompiled, "~> 0.8"},
+      {:rustler_precompiled, "~> 0.10 and >= 0.10.1"},
       {:nimble_options, "~> 1.1"},
       {:table, "~> 0.1.0"},
       {:telemetry, "~> 1.0"},
