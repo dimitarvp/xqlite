@@ -1686,7 +1686,9 @@ defmodule Xqlite do
   again. A transaction open before the call stays open with the batch's
   earlier statements in it, and so does one the batch opens after
   committing the caller's (`COMMIT; BEGIN; ...`). When that `ROLLBACK`
-  itself fails, the transaction stays open and `autocommit/1` says so. After a lock wait as in
+  itself fails, the transaction stays open and `autocommit/1` says so. SQLite itself can still
+  roll back the caller's transaction, when it stops a write for a cancel or for the `:length`
+  limit (see the Gotchas guide). After a lock wait as in
   `query/4` the batch goes on from the statement that met the lock, or from its own `BEGIN`.
 
   Outside a transaction, beside a statement, stream or blob of the connection mid-run, the
@@ -2378,6 +2380,10 @@ defmodule Xqlite do
   temp schema, and an empty schema attached through SQLite's `memdb` VFS,
   answer `{:error, :no_pages}` and write nothing. A `:pragma` deny does not
   stop the call: the `PRAGMA page_count` it runs is its own.
+
+  `{:error, {:sqlite_failure, 7, 7, _}}`, SQLite's code for running out of memory, is the
+  answer whenever SQLite gives neither an image nor an error code for a schema that has
+  pages: memory ran out, or SQLite could not read one of the pages.
   """
   @spec serialize(conn(), String.t()) :: {:ok, binary()} | error()
   def serialize(conn, schema \\ "main") when is_binary(schema) do
@@ -2955,6 +2961,8 @@ defmodule Xqlite do
       its own (`ANALYZE`, `VACUUM`, `optimize/1` when it runs an `ANALYZE`, a `CREATE VIRTUAL
       TABLE` whose module calls one) the answer is `{:error, {:sqlite_failure, 1, 1, message}}`;
       xqlite reads no message text, so it cannot answer `{:authorization_denied, _, _}` there.
+      A function in a column's `DEFAULT` counts, `CURRENT_TIMESTAMP` included: the `CREATE TABLE`
+      that declares it answers the first of the two, an `INSERT` that takes the default the second.
 
   ## Caveat — denying `:pragma` disables the PRAGMA functions
 

@@ -563,7 +563,8 @@ defmodule XqliteNIF do
   again. A transaction open before the call stays open with the batch's
   earlier statements in it, and so does one the batch opens after
   committing the caller's (`COMMIT; BEGIN; ...`). When that `ROLLBACK`
-  itself fails, the transaction stays open and `autocommit/1` says so.
+  itself fails, the transaction stays open and `autocommit/1` says so. SQLite
+  itself can still roll back the caller's; see `Xqlite.execute_batch/3`.
 
   Outside a transaction, beside a statement, stream or blob of the connection mid-run, the
   batch answers `{:error, :statement_mid_run}` and runs nothing: that statement's write would

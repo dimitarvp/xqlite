@@ -93,6 +93,31 @@ defmodule Xqlite.ValueLengthLimitLawTest do
       assert "seed" == stored(conn)
     end
 
+    test "a write SQLite stops over the limit undoes itself where it has a journal, else the whole transaction",
+         %{conn: conn} do
+      assert {:ok, _in_force} = Xqlite.put_limit(conn, :length, 64)
+
+      for {write, left} <- [
+            {"INSERT INTO len_rows (v) VALUES (1), (zeroblob(65))", {false, 2, :ok}},
+            {"INSERT INTO len_rows (v) VALUES (zeroblob(65))",
+             {true, 1, {:error, :no_transaction}}},
+            {"UPDATE len_rows SET v = zeroblob(65) WHERE id = 1",
+             {true, 1, {:error, :no_transaction}}}
+          ] do
+        assert :ok = Xqlite.execute_batch(conn, "BEGIN; INSERT INTO len_rows (v) VALUES (0)")
+        assert {:error, {:too_big, 18, _}} = Xqlite.execute(conn, write)
+        assert {write, left} == {write, left_open(conn)}
+      end
+
+      assert :ok = Xqlite.execute_batch(conn, "BEGIN; INSERT INTO len_rows (v) VALUES (0)")
+      long = String.duplicate("x", 65)
+
+      assert {:error, {:value_too_large, _}} =
+               Xqlite.execute(conn, "INSERT INTO len_rows (v) VALUES (?1)", [long])
+
+      assert {false, 2, :ok} == left_open(conn)
+    end
+
     test "the name an introspection door looks up is judged like a bound value",
          %{conn: conn} do
       assert {:ok, _in_force} = Xqlite.put_limit(conn, :length, 30)
@@ -198,6 +223,13 @@ defmodule Xqlite.ValueLengthLimitLawTest do
              Xqlite.query(conn, "SELECT v FROM len_rows WHERE id = 1")
 
     value
+  end
+
+  # Autocommit, the rows there and what ending the transaction answers.
+  defp left_open(conn) do
+    assert {:ok, autocommit} = Xqlite.autocommit(conn)
+    assert {:ok, %{rows: [[rows]]}} = Xqlite.query(conn, "SELECT count(*) FROM len_rows")
+    {autocommit, rows, Xqlite.rollback(conn)}
   end
 
   defp call(:query, conn, sql, params), do: Xqlite.query(conn, sql, params)

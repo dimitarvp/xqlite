@@ -171,6 +171,8 @@ answers its syntax error.
   calls wait, which answer at once, and what each busy answer leaves.
 - [A write cancelled while it runs rolls back the whole transaction](gotchas.md#a-write-cancelled-while-it-runs-rolls-back-the-whole-transaction):
   SQLite's own rule; a `BEGIN` you issued goes with it.
+- [A write stopped by the `:length` limit can roll back the whole transaction](gotchas.md#a-write-stopped-by-the-length-limit-can-roll-back-the-whole-transaction):
+  SQLite's own rule; ask `Xqlite.autocommit/1` after `{:error, {:too_big, 18, _}}`.
 - [Cancel tokens are single-use](gotchas.md#cancel-tokens-are-single-use):
   create a fresh token per operation.
 - [`PRAGMA busy_timeout` read in SQL answers 0](gotchas.md#pragma-busy_timeout-read-in-sql-answers-0):
@@ -250,6 +252,18 @@ answers its syntax error.
   When `close/1` ends such a handle, no call answers: SQLite rolls the writes
   back, and only the connection's rollback-hook subscribers hear it, as
   `{:xqlite_rollback}`. End such handles yourself.
+- A statement, stream or blob that has started and not finished stops some schema
+  changes on its own connection, which then answer
+  `{:error, {:database_locked, %{code: 6, message: _}}}`. A write (a `RETURNING`
+  write not read to its end, or a read-write blob) stops `CREATE INDEX` and
+  `ALTER TABLE` with `ADD COLUMN`, `ADD CONSTRAINT` or
+  `ALTER COLUMN … SET NOT NULL` on the table it writes. Any of them, a read of
+  another table included, stops `ALTER TABLE … DROP COLUMN`. After a
+  `DROP COLUMN` that a write stopped, every statement on the connection that uses
+  a table answers `{:error, {:schema_changed, 17, _}}`, or another error of the
+  table without that column, until the write ends; the database itself is
+  unchanged. These are SQLite's own rules and no wait helps: finish, reset or close
+  the handle first, then change the schema.
 - [After a blob call answers code 4, close the handle](gotchas.md#after-a-blob-call-answers-code-4-close-the-handle):
   SQLite has ended it; open a new one.
 

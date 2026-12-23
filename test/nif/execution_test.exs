@@ -556,6 +556,15 @@ defmodule Xqlite.NIF.ExecutionTest do
         assert {:ok, false} = NIF.autocommit(conn)
       end
 
+      test "a batch stopped by a value over the length limit loses the caller's transaction",
+           %{conn: conn} do
+        :ok = NIF.execute_batch(conn, "CREATE TABLE t (x); BEGIN; INSERT INTO t VALUES (0);")
+        {:ok, 1000} = Xqlite.put_limit(conn, :length, 1000)
+        batch = "INSERT INTO t VALUES (1); INSERT INTO t VALUES (zeroblob(1001));"
+        assert {:error, {:too_big, 18, _}} = NIF.execute_batch(conn, batch)
+        assert {{:ok, true}, {:ok, %{rows: [[0]]}}} = {NIF.autocommit(conn), count_t(conn)}
+      end
+
       test "the anchor: a batch begun outside a transaction answers :statement_mid_run beside a write mid-run",
            %{conn: conn} do
         :ok = NIF.execute_batch(conn, @mid_run_tables)

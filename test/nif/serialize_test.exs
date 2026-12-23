@@ -556,6 +556,24 @@ defmodule Xqlite.NIF.SerializeTest do
       assert {:error, {:too_big, 18, _}} = Xqlite.serialize(conn)
     end
 
+    test "a page SQLite cannot read answers out of memory", %{conn: conn} do
+      path = Xqlite.TestUtil.tmp_db_path("unreadable_page")
+      {:ok, writer} = Xqlite.open(path)
+      :ok = NIF.execute_batch(writer, "CREATE TABLE t AS SELECT 1 AS v;")
+      {:ok, _} = Xqlite.wal_checkpoint(writer, :truncate)
+      {:ok, 1} = NIF.execute(writer, "UPDATE t SET v = 2", [])
+      {:ok, _} = NIF.execute(conn, "ATTACH '#{path}' AS torn", [])
+      <<wal_header::binary-size(32), _frames::binary>> = File.read!(path <> "-wal")
+      File.write!(path <> "-wal", wal_header)
+
+      assert {:error, {:sqlite_failure, 10, _, _}} =
+               NIF.query(conn, "SELECT v FROM torn.t", [])
+
+      assert {:ok, %{rows: [[2]]}} = NIF.query(conn, "PRAGMA torn.page_count", [])
+      assert {:error, {:sqlite_failure, 7, 7, _}} = Xqlite.serialize(conn, "torn")
+      :ok = NIF.close(writer)
+    end
+
     test "a TEMP trigger on a loaded table fires after every load", %{conn: conn} do
       :ok = temp_audit_trigger(conn)
       image = image_of("CREATE TABLE t (a);")

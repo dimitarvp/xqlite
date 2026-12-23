@@ -20,12 +20,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **The bundled SQLite is 3.55.0.** It moves from 3.53.2, with rusqlite from 0.40.2
-  to 0.44.0 and the rustler crate from 0.38.0 to 0.39.0. The largest `mmap_size`
-  moves with it, from 2 147 418 112 bytes to 64 GiB (68 719 476 736), in
-  `Xqlite.Pragma.put/3` and in the open options. The crate now sets
+  to 0.44.0 and the rustler crate from 0.38.0 to 0.39.0. The crate now sets
   `SQLITE_ENABLE_MEMORY_MANAGEMENT` itself, because the newer libsqlite3-sys no
   longer does: at a heap limit SQLite still frees cached pages before it reports
-  that memory ran out. A source build needs the same Rust as before, 1.100.
+  that memory ran out. A source build needs the same Rust as before, 1.100. SQLite
+  3.55 itself answers some calls differently:
+  - The largest `mmap_size` is 64 GiB (68 719 476 736 bytes) instead of
+    2 147 418 112 bytes, in `Xqlite.Pragma.put/3` and in the open options.
+  - A write that meets a value over the `:length` limit (`{:too_big, 18, _}`) can roll
+    back the whole transaction, one you opened included. Before, the transaction
+    stayed open. The Gotchas guide says which writes do this.
+  - Under a deny of `:function`, a `CREATE TABLE` whose `DEFAULT` calls a function and
+    an `INSERT` that takes such a default answer an error. `CURRENT_TIMESTAMP` counts
+    as a function. Before, both worked.
+  - `CREATE INDEX` and `ALTER TABLE` with `ADD COLUMN`, `ADD CONSTRAINT` or
+    `ALTER COLUMN … SET NOT NULL` answer `{:database_locked, _}` while a write of the
+    same table on the same connection has not finished. `DROP COLUMN` answers it
+    beside any unfinished statement, stream or blob of the connection. Before, all of
+    them ran. The Known limitations guide has the details.
+  - `Xqlite.serialize/2` answers `{:sqlite_failure, 7, 7, _}` when SQLite cannot read a
+    page. Before, the image held zeros in that page's place.
+  - The text `Inf`, with or without a sign and in any letter case, is infinite when SQL
+    reads it as a number, as in `CAST('Inf' AS REAL)`. Before, it was 0.
+  - `XqliteNIF.blob_open/6` rejects a read-write open of a column that a partial
+    index's `WHERE` uses. Before, it opened.
+  - `ALTER TABLE` rejects adding, dropping or renaming a column called `rowid`,
+    `_rowid_` or `oid`, and renaming a column to one of these names. It also rejects
+    renaming a column that a view uses through a `NATURAL JOIN`.
+  - `ALTER TABLE … ADD CONSTRAINT … CHECK` accepts a table with a row for which the
+    check is NULL, as an `INSERT` does.
+  - `PRAGMA integrity_check` reports surplus rows of a partial index, and
+    `PRAGMA quick_check` reports keys out of order in a `WITHOUT ROWID` table.
+  - The JSON functions read a hexadecimal integer of more than 64 bits as the nearest
+    float. Before, they called it malformed.
+  - `printf('%#08x', 255)` gives `0x0000ff`, since the prefix now counts toward the
+    width. Before, it gave `0x000000ff`.
+  - FTS5 rejects the `secure-delete` option on a table made with
+    `contentless_delete=1`. Before, it ignored the option.
 
 - **A close that SQLite declines leaves the connection as it was.** Before, a
   connection that `Xqlite.close/1` could not close stayed open without its update,

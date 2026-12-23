@@ -1697,8 +1697,8 @@ fn serialize<'a>(
     })
 }
 
-/// What a NULL from `sqlite3_serialize` means. With no code SQLite ran
-/// out of memory; SQLite's own code, fresh after xqlite's `page_count` read,
+/// What a NULL from `sqlite3_serialize` means. With no code SQLite ran out of
+/// memory or could not read a page; SQLite's own code, fresh after xqlite's `page_count` read,
 /// names the cause SQLite recorded, and no code with no pages is a schema with
 /// none to copy, such as an empty database whose first page SQLite cannot write.
 fn serialize_failure(conn: &Connection, pages: i64) -> XqliteError {

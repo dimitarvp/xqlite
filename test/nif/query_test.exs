@@ -74,6 +74,12 @@ defmodule Xqlite.NIF.QueryTest do
         assert {:ok, %{rows: [[95.5, nil]]}} = NIF.query(conn, "SELECT 95.5, NULL;", [])
       end
 
+      test "query/3 reads the text Inf as an infinite number", %{conn: conn} do
+        sql = "SELECT CAST('Inf' AS REAL), CAST(?1 AS REAL), '+INF' + 0;"
+        infinite = [:positive_infinity, :negative_infinity, :positive_infinity]
+        assert {:ok, %{rows: [^infinite]}} = NIF.query(conn, sql, ["-inf"])
+      end
+
       test "query/3 fetches all records correctly, including blobs and nulls", %{conn: conn} do
         expected_rows = [
           [1, "Alice", 30, 95.5, 1, "First row", <<255, 0, 255>>],

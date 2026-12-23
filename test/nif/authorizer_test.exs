@@ -257,6 +257,21 @@ defmodule Xqlite.NIF.AuthorizerTest do
       assert {:ok, _} = NIF.query(conn, "SELECT abs(-1)", [])
     end
 
+    test "a deny of :function stops the CREATE TABLE that declares one in a DEFAULT and the INSERT that takes it",
+         %{conn: conn} do
+      :ok = NIF.execute_batch(conn, "CREATE TABLE d(a, at DEFAULT CURRENT_TIMESTAMP)")
+      :ok = Xqlite.set_authorizer(conn, [:function])
+
+      for {table, default} <- [{"e", "(abs(1))"}, {"f", "CURRENT_TIMESTAMP"}] do
+        ddl = "CREATE TABLE #{table}(a DEFAULT #{default})"
+        assert {:error, {:sql_input_error, %{code: 1}}} = NIF.execute(conn, ddl, [])
+      end
+
+      take_default = NIF.execute(conn, "INSERT INTO d(a) VALUES (1)", [])
+      assert {:error, {:sqlite_failure, 1, 1, _}} = take_default
+      assert {:ok, 1} = NIF.execute(conn, "INSERT INTO d(a, at) VALUES (1, 2)", [])
+    end
+
     test "a deny of :attach or :detach stops the forms whose name is a bound parameter",
          %{conn: conn} do
       attach = fn -> NIF.execute(conn, "ATTACH ? AS b", [":memory:"]) end

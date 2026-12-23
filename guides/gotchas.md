@@ -39,10 +39,12 @@ path instead of turning a legitimate query into a raised exception.
 
 You can only ever hit this on the **read** side. There is no way to *bind* a
 non-finite float as a parameter — since the BEAM cannot hold one, one can never
-reach the bind path — so `±Infinity` appears only as the result of SQL that
-overflows the double range: `1e308 * 10`, the literal `9e999`, a `SUM()` that
-runs past the maximum. If a column can produce these, match the two atoms
-explicitly before treating the value as a number.
+reach the bind path — so `±Infinity` appears only as the result of SQL: SQL
+that overflows the double range (`1e308 * 10`, the literal `9e999`, a `SUM()`
+that runs past the maximum), or SQL that reads the text `Inf` as a number, in
+any letter case and with or without a sign (`CAST('Inf' AS REAL)`,
+`'-inf' + 0`). If a column can produce these, match the two atoms explicitly
+before treating the value as a number.
 
 `NaN` is the odd one out, and it connects to the next gotcha: you will not see a
 sentinel atom for it, because SQLite converts a `NaN` to `NULL` *before* it ever
@@ -361,6 +363,25 @@ opened itself, and a transaction you opened before the call stays open. Rows
 that a `RETURNING` write handed out before the cancel, through
 `Xqlite.multi_step/3` or a stream, describe changes the cancel
 took back.
+
+### A write stopped by the `:length` limit can roll back the whole transaction
+
+A write in which SQLite builds or reads a value over the connection's `:length`
+limit (one billion bytes unless `Xqlite.put_limit/3` lowers it) answers
+`{:error, {:too_big, 18, _}}`, as `INSERT INTO t VALUES (zeroblob(2000))` does
+under a limit of 1000. What SQLite then undoes depends on the write:
+
+- A write that SQLite keeps a statement journal for, such as an `INSERT` of
+  several rows, is undone alone. Your transaction stays open with everything
+  before that write in it.
+- A write without one, such as an `INSERT` of one row or an `UPDATE` of one row
+  by its key, takes the whole transaction with it, as a cancelled write does.
+  Autocommit is on again, and a later `Xqlite.commit/1` or `Xqlite.rollback/1`
+  answers `{:error, :no_transaction}`.
+
+SQLite chooses which writes get a journal, so ask `Xqlite.autocommit/1` after
+this error. A parameter over the limit is another case: it answers
+`{:error, {:value_too_large, _}}` before the statement runs and undoes nothing.
 
 ### A failed commit leaves the transaction open
 

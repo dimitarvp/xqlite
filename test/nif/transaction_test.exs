@@ -7,6 +7,14 @@ defmodule Xqlite.NIF.TransactionTest do
 
   @simple_tx_table "CREATE TABLE tx_test (id INTEGER PRIMARY KEY, name TEXT);"
 
+  @drop_name "ALTER TABLE tx_test DROP COLUMN name"
+  @other_changes [
+    "CREATE INDEX tx_id ON tx_test (id)",
+    "ALTER TABLE tx_test ADD COLUMN extra",
+    "ALTER TABLE tx_test ADD CONSTRAINT tx_id_set CHECK (id > 0)",
+    "ALTER TABLE tx_test ALTER COLUMN id SET NOT NULL"
+  ]
+
   @savepoint_table_setup ~S"""
   CREATE TABLE savepoint_test (
     id INTEGER PRIMARY KEY,
@@ -46,6 +54,10 @@ defmodule Xqlite.NIF.TransactionTest do
     do: NIF.blob_close(blob)
 
   defp release({:ok, stmt}, _sql), do: NIF.stmt_finalize(stmt)
+
+  defp answer_kind({:ok, _}), do: :ok
+  defp answer_kind({:error, {:database_locked, %{code: 6}}}), do: :database_locked
+  defp answer_kind({:error, {:schema_changed, 17, _}}), do: :schema_changed
 
   for {type_tag, prefix, _opener_mfa_ignored_here} <- connection_openers() do
     describe "using #{prefix}" do
@@ -141,6 +153,31 @@ defmodule Xqlite.NIF.TransactionTest do
           holder = hold(conn, unquote(kind))
           assert :ok = Xqlite.commit(conn)
           assert :ok = release(holder, unquote(kind))
+        end
+      end
+
+      # What the other changes answer, and what a read answers after the stopped DROP COLUMN.
+      for {kind, change, read} <- [
+            {"UPDATE tx_test SET id = 2 RETURNING 1", :database_locked, :schema_changed},
+            {:write_blob, :database_locked, :schema_changed},
+            {"INSERT INTO other VALUES (2), (3) RETURNING a", :ok, :schema_changed},
+            {"SELECT id FROM tx_test", :ok, :ok},
+            {:read_blob, :ok, :ok}
+          ] do
+        test "a #{kind} mid-run stops a schema change of a table it writes, and any DROP COLUMN",
+             %{conn: conn} do
+          :ok = NIF.execute_batch(conn, "CREATE TABLE other (a)")
+          {:ok, 1} = NIF.execute(conn, "INSERT INTO tx_test VALUES (1, 'a')", [])
+          holder = hold(conn, unquote(kind))
+
+          for sql <- @other_changes do
+            assert {sql, unquote(change)} == {sql, answer_kind(Xqlite.execute(conn, sql))}
+          end
+
+          assert :database_locked == answer_kind(Xqlite.execute(conn, @drop_name))
+          assert unquote(read) == answer_kind(Xqlite.query(conn, "SELECT a FROM other"))
+          assert :ok = release(holder, unquote(kind))
+          assert :ok == answer_kind(Xqlite.execute(conn, @drop_name))
         end
       end
 
