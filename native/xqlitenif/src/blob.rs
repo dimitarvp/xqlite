@@ -4,6 +4,7 @@ use crate::release;
 use crate::session::to_owned_binary;
 use rusqlite::ffi;
 use rustler::{Resource, ResourceArc, resource_impl};
+use std::mem::DropGuard;
 use std::os::raw::c_int;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -22,7 +23,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 /// `InnerConnection::decode_result` reads the raw db (`inner_connection.rs:135`,
 /// `:131`). The old `blob_open` `transmute`d that borrow to `Blob<'static>` and
 /// stored it here. When `close_connection` does `conn_guard.take()` (our
-/// `connection.rs:176`), the inner `Connection` is moved out of
+/// `connection.rs:free_handle`), the inner `Connection` is moved out of
 /// `Mutex<Option<Connection>>` and dropped, so the deref chain above reads a
 /// moved-from value — a use-after-move reachable from the shipped `blob_close`
 /// path AND from GC-drop of a live blob whose connection was already closed. The
@@ -108,19 +109,17 @@ pub(crate) fn open(
             // SAFETY: raw_db is valid while the connection Mutex is held.
             return Err(unsafe { blob_error(raw_db, rc) });
         }
-        let cell = Arc::new(AtomicPtr::new(blob_ptr));
-        match handle.register_child(ChildHandle::Blob(Arc::clone(&cell))) {
-            Ok(()) => Ok(ResourceArc::new(XqliteBlob {
-                blob: cell,
-                conn_resource_arc: handle.clone(),
-            })),
-            Err(e) => {
-                // SAFETY: the connection Mutex is held and `blob_ptr` is the
-                // handle just opened above, owned here and closed exactly once.
-                let _ = unsafe { ffi::sqlite3_blob_close(blob_ptr) };
-                Err(e)
-            }
-        }
+        let opened = DropGuard::new(blob_ptr, |blob| {
+            // SAFETY: the connection Mutex is held, and only this guard owns `blob`.
+            let _ = unsafe { ffi::sqlite3_blob_close(blob) };
+        });
+        let cell = Arc::new(AtomicPtr::new(*opened));
+        handle.register_child(ChildHandle::Blob(Arc::clone(&cell)))?;
+        DropGuard::dismiss(opened);
+        Ok(ResourceArc::new(XqliteBlob {
+            blob: cell,
+            conn_resource_arc: handle.clone(),
+        }))
     })
 }
 

@@ -17,6 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the newer toolchain. The README now also says that a source build needs
   libclang, which was true before and written nowhere.
 
+- **Four cleanups in the Rust crate also run on a panic.** Four things were
+  released or rolled back only by code on an error path: the state of a busy
+  handler or an authorizer that SQLite did not take, a blob handle that
+  could not be recorded on its connection, and the transactions that
+  `XqliteNIF.changeset_apply/3` and `XqliteNIF.strict_rebuild/6` (behind
+  `Xqlite.enable_strict_table/2`) open. A `core::mem::DropGuard` now does it
+  on every way out until the code has succeeded. No function answers
+  anything different.
+
 - **The check that the NIF library unwinds on a panic reads a stripped ELF
   library.** On a machine whose cargo profile strips release libraries
   (`strip = "symbols"`), `scripts/panic_strategy.exs` found no symbols with

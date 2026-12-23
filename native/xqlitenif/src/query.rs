@@ -5,6 +5,7 @@ use crate::statement::{self, PreparedStmt};
 use crate::stream;
 use rusqlite::{Connection, ffi};
 use rustler::{Env, Term};
+use std::mem::DropGuard;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -223,14 +224,18 @@ pub(crate) fn strict_rebuild(
         };
         let begin =
             "PRAGMA foreign_keys = OFF; PRAGMA legacy_alter_table = ON; BEGIN IMMEDIATE";
-        let result = statement::execute_batch(db, begin, &[], |_| Ok(()))
-            .and_then(|()| require_unchanged(conn, schema, table, schema_version, stored))
-            .and_then(|()| statements.iter().try_for_each(run))
-            .and_then(|()| statement::execute_batch(db, "COMMIT", &[], |_| Ok(())));
-        if result.is_err() && !conn.is_autocommit() {
-            let _ = statement::execute_batch(db, "ROLLBACK", &[], |_| Ok(()));
-        }
-        result.and(statement::execute_batch(db, &restore, &[], |_| Ok(())))
+        let rebuild = || -> Result<(), XqliteError> {
+            let undo = DropGuard::new(conn, |conn| {
+                let _ = crate::transaction::rollback(conn);
+            });
+            statement::execute_batch(db, begin, &[], |_| Ok(()))?;
+            require_unchanged(conn, schema, table, schema_version, stored)?;
+            statements.iter().try_for_each(run)?;
+            statement::execute_batch(db, "COMMIT", &[], |_| Ok(()))?;
+            DropGuard::dismiss(undo);
+            Ok(())
+        };
+        rebuild().and(statement::execute_batch(db, &restore, &[], |_| Ok(())))
     }
 }
 

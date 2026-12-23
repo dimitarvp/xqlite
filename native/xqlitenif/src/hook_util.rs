@@ -43,6 +43,7 @@ use crate::error::XqliteError;
 use rustler::sys::{ERL_NIF_TERM, ErlNifEnv, enif_make_atom_len, enif_make_new_binary};
 use std::ffi::CStr;
 use std::io::Write;
+use std::mem::DropGuard;
 use std::os::raw::{c_char, c_int};
 use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 
@@ -152,7 +153,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
 /// Lifecycle: box the new state, run the FFI registration with the raw
 /// pointer, on success swap it into the slot and reclaim any
 /// predecessor. On failure, reclaim the new box (so there's no leak)
-/// and propagate the error without touching the slot.
+/// and leave the slot alone, as on a panic: in neither case may SQLite hold the pointer.
 pub(crate) fn install_hook<T, F>(
     slot: &AtomicPtr<T>,
     state: T,
@@ -161,30 +162,18 @@ pub(crate) fn install_hook<T, F>(
 where
     F: FnOnce(*mut T) -> Result<(), XqliteError>,
 {
-    let new_ptr = Box::into_raw(Box::new(state));
+    let new = DropGuard::new(Box::into_raw(Box::new(state)), |ptr| {
+        // SAFETY: `register_fn` has not succeeded, so SQLite holds no copy of `ptr`.
+        drop(unsafe { Box::from_raw(ptr) });
+    });
+    register_fn(*new)?;
 
-    match register_fn(new_ptr) {
-        Ok(()) => {
-            let old_ptr = slot.swap(new_ptr, Ordering::AcqRel);
-            if !old_ptr.is_null() {
-                // SAFETY: we just replaced the handler at the SQLite C
-                // level inside register_fn; the old pointer can no
-                // longer be reached by a callback.
-                unsafe {
-                    drop(Box::from_raw(old_ptr));
-                }
-            }
-            Ok(())
-        }
-        Err(e) => {
-            // SAFETY: register_fn signalled failure, so SQLite never
-            // saw new_ptr. Reclaim our leak before surfacing the error.
-            unsafe {
-                drop(Box::from_raw(new_ptr));
-            }
-            Err(e)
-        }
+    let old_ptr = slot.swap(DropGuard::dismiss(new), Ordering::AcqRel);
+    if !old_ptr.is_null() {
+        // SAFETY: `register_fn` replaced this pointer in SQLite, so no callback reaches it.
+        drop(unsafe { Box::from_raw(old_ptr) });
     }
+    Ok(())
 }
 
 /// Reclaim any box still held by the slot — used by `CallbackBoxes`'s `Drop`.
@@ -383,5 +372,32 @@ impl<T> Default for HookList<T> {
 impl<T> Drop for HookList<T> {
     fn drop(&mut self) {
         self.drop_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::Arc;
+
+    #[test]
+    fn a_registration_that_fails_or_panics_drops_the_new_state() {
+        let slot = AtomicPtr::new(std::ptr::null_mut());
+        let state = Arc::new(());
+
+        let failed = install_hook(&slot, Arc::clone(&state), |_| {
+            Err(XqliteError::ConnectionClosed)
+        });
+        assert!(matches!(failed, Err(XqliteError::ConnectionClosed)));
+        assert_eq!(Arc::strong_count(&state), 1);
+
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            install_hook(&slot, Arc::clone(&state), |_| panic!("no registration"))
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(Arc::strong_count(&state), 1);
+
+        assert!(slot.load(Ordering::Acquire).is_null());
     }
 }

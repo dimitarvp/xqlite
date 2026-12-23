@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use rusqlite::session::{ConflictAction, ConflictType, Session};
 use rustler::{Resource, ResourceArc, resource_impl};
 use std::io::Cursor;
-use std::mem::ManuallyDrop;
+use std::mem::{DropGuard, ManuallyDrop};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -184,12 +184,13 @@ fn apply_locked(
     strategy: ConflictAction,
 ) -> Result<(), XqliteError> {
     transaction::begin(conn, TransactionMode::Immediate)?;
-    let applied =
-        apply_in_place(conn, bytes, strategy).and_then(|()| transaction::commit(conn));
-    if applied.is_err() {
+    let undo = DropGuard::new(conn, |conn| {
         let _ = transaction::rollback(conn);
-    }
-    applied
+    });
+    apply_in_place(conn, bytes, strategy)?;
+    transaction::commit(conn)?;
+    DropGuard::dismiss(undo);
+    Ok(())
 }
 
 fn apply_in_place(
