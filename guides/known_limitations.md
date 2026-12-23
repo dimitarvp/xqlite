@@ -222,11 +222,12 @@ answers its syntax error.
   the write ran, and in autocommit mode it is committed. Nothing is lost, but a
   caller that retries on this error writes again: read the table first, or run
   such a write inside a transaction and roll back on this error.
-- When SQLite declines `Xqlite.close/1`, the connection stays open without its
-  update, commit and rollback hooks, its progress handler (progress hooks and
-  cancel tokens) and its authorizer, which rusqlite removed before asking SQLite
-  to close. Close it again rather than go on using it; only a statement or backup
-  a loaded extension keeps open makes SQLite decline.
+- When SQLite declines `Xqlite.close/1`, the connection stays open as it was,
+  with its hooks, its progress handler (progress hooks and cancel tokens) and
+  its authorizer; only its prepared statements, streams and blobs are gone, as
+  after any close. Only a statement or backup a loaded extension keeps open
+  makes SQLite decline; close the connection again once the extension has
+  released it.
 - xqlite releases the handles the garbage collector frees on one release
   thread for all connections, or in a call on the handle's connection, before
   that call returns, and a release never waits on a lock. A write statement

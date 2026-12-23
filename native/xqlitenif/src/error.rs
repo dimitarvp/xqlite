@@ -1356,7 +1356,7 @@ pub(crate) fn is_sqlite_auth(err: &RusqliteError) -> bool {
         RusqliteError::SqlInputError { error, .. } => error.extended_code,
         _ => return false,
     };
-    (extended_code & 0xFF) == ffi::SQLITE_AUTH
+    (extended_code.get() & 0xFF) == ffi::SQLITE_AUTH
 }
 
 /// True for an error SQLite itself answered, other than a busy, a table lock or a cancel.
@@ -1379,7 +1379,9 @@ pub(crate) fn is_sqlite_answer(error: &XqliteError) -> bool {
 
 /// rusqlite makes `SqlInputError` for code 1 only, so `sqlite_error` sees every busy and locked.
 pub(crate) fn is_sqlite_busy_or_locked(err: &RusqliteError) -> bool {
-    let primary_code = err.sqlite_error().map(|error| error.extended_code & 0xFF);
+    let primary_code = err
+        .sqlite_error()
+        .map(|error| error.extended_code.get() & 0xFF);
     matches!(primary_code, Some(ffi::SQLITE_BUSY | ffi::SQLITE_LOCKED))
 }
 
@@ -1440,7 +1442,8 @@ pub(crate) unsafe fn prepare_failure(
 }
 
 fn classify_sqlite_error(ffi_err: ffi::Error, message_string: String) -> XqliteError {
-    let primary_code = ffi_err.extended_code & 0xFF;
+    let extended_code = ffi_err.extended_code.get();
+    let primary_code = extended_code & 0xFF;
     // The four name arms read code 1's text only: another code can carry an older message.
     let lower_msg = match primary_code {
         ffi::SQLITE_ERROR => message_string.to_lowercase(),
@@ -1449,36 +1452,35 @@ fn classify_sqlite_error(ffi_err: ffi::Error, message_string: String) -> XqliteE
 
     match primary_code {
         ffi::SQLITE_READONLY => XqliteError::ReadOnlyDatabase {
-            extended_code: ffi_err.extended_code,
+            extended_code,
             message: message_string,
         },
         ffi::SQLITE_TOOBIG => XqliteError::TooBig {
-            extended_code: ffi_err.extended_code,
+            extended_code,
             message: message_string,
         },
         ffi::SQLITE_INTERRUPT => XqliteError::OperationCancelled,
         ffi::SQLITE_BUSY => XqliteError::DatabaseBusy {
-            code: ffi_err.extended_code,
+            code: extended_code,
             message: message_string,
             retry: Retry::Unjudged,
             sql: None,
         },
         ffi::SQLITE_LOCKED => XqliteError::DatabaseLocked {
-            code: ffi_err.extended_code,
+            code: extended_code,
             message: message_string,
         },
         ffi::SQLITE_SCHEMA => XqliteError::SchemaChanged {
-            extended_code: ffi_err.extended_code,
+            extended_code,
             message: message_string,
         },
         ffi::SQLITE_AUTH => XqliteError::AuthorizationDenied {
-            extended_code: ffi_err.extended_code,
+            extended_code,
             message: message_string,
         },
         ffi::SQLITE_CONSTRAINT => {
-            let kind = constraint_kind_to_atom_extended(ffi_err.extended_code);
-            let details =
-                constraint_parse::parse_details(ffi_err.extended_code, &message_string);
+            let kind = constraint_kind_to_atom_extended(extended_code);
+            let details = constraint_parse::parse_details(extended_code, &message_string);
             XqliteError::ConstraintViolation {
                 kind,
                 message: message_string,
@@ -1522,8 +1524,8 @@ fn classify_sqlite_error(ffi_err: ffi::Error, message_string: String) -> XqliteE
             }
         }
         _ => XqliteError::SqliteFailure {
-            code: ffi_err.extended_code & 0xFF,
-            extended_code: ffi_err.extended_code,
+            code: primary_code,
+            extended_code,
             message: Some(message_string),
         },
     }
@@ -1546,7 +1548,7 @@ impl From<RusqliteError> for XqliteError {
                 let classified = classify_sqlite_error(ffi_err, msg);
                 if let XqliteError::SqliteFailure { .. } = classified {
                     XqliteError::SqlInputError {
-                        code: ffi_err.extended_code,
+                        code: ffi_err.extended_code.get(),
                         message: classified.to_string(),
                         sql,
                         offset,

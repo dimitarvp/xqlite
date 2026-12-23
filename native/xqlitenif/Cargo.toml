@@ -11,7 +11,7 @@ path = "src/lib.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-rusqlite = { version = "0.40.2", features = [
+rusqlite = { version = "0.44.0", features = [
   "backup",
   "blob",
   "bundled",
@@ -22,7 +22,7 @@ rusqlite = { version = "0.40.2", features = [
   "session",
   "trace",
 ] }
-rustler = { version = "0.38.0", default-features = false, features = ["nif_version_2_15"] }
+rustler = { version = "0.39.0", default-features = false, features = ["nif_version_2_15"] }
 
 [features]
 default = ["nif_version_2_17"]

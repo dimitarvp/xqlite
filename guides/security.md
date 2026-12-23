@@ -253,17 +253,17 @@ A panic means "a bug reached a place it shouldn't"; an `{:error, _}` tuple
 means "a thing you asked for could not be done." They are not the same
 channel, and you should match on the tuples.
 
-The one place this net does not reach is a **resource destructor** — the
-teardown that runs when a connection, statement, stream, blob, or session
-handle is garbage-collected. Destructors are invoked by the BEAM's own
-memory management, *outside* the per-call panic guard, so a panic there
-would unwind into C and take down the VM. That boundary is known and
-designed around: every destructor xqlite ships is written to be
-panic-proof — a destructor only queues its handle; the teardown runs under
-the connection mutex, on xqlite's release thread or in the call that holds
-it, failures are logged rather than unwrapped, and nothing in the drop
-path calls an operation that can panic. It is a guarantee with a named
-edge, not an unconditional one.
+The one place the per-call guard does not reach is a **resource
+destructor** — the teardown that runs when a connection, statement, stream,
+blob, or session handle is garbage-collected. Destructors are invoked by
+the BEAM's own memory management, outside any call. Rustler catches a panic
+there too, from 0.39 on, the version this library is built with, so the VM
+stays up; but no process is told, and what the destructor had not done yet
+stays undone. That boundary is known and designed around: every destructor
+xqlite ships is written to be panic-proof — a destructor only queues its
+handle; the teardown runs under the connection mutex, on xqlite's release
+thread or in the call that holds it, failures are logged rather than
+unwrapped, and nothing in the drop path calls an operation that can panic.
 
 ## Defense in depth: API_ARMOR
 

@@ -15,14 +15,13 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 /// This resource deliberately stores NO rusqlite `Blob` wrapper, and no future
 /// maintainer may reintroduce one (see the WARNING below): doing so reopens a
 /// use-after-move memory-safety bug that was already shipped and fixed once (in
-/// `b1c60b4`). The rusqlite file:line citations below are from 0.40.1.
+/// `b1c60b4`). The rusqlite file:line citations below are from 0.44.0.
 ///
 /// A rusqlite `Blob<'conn>` holds a real `&Connection` (`blob/mod.rs:202`) and
 /// dereferences it on `Drop`: `Blob::drop` (`blob/mod.rs:399`) -> `close_()`
 /// (`:302`) -> `self.conn.decode_result(rc)` (`:305`) ->
-/// `Connection::decode_result` -> `self.db.borrow()` (`lib.rs:1033`) ->
-/// `InnerConnection::decode_result` reads the raw db (`inner_connection.rs:135`,
-/// `:131`). The old `blob_open` `transmute`d that borrow to `Blob<'static>` and
+/// `Connection::decode_result` -> `self.db.borrow()` (`lib.rs:1023`), which holds
+/// the raw db. The old `blob_open` `transmute`d that borrow to `Blob<'static>` and
 /// stored it here. When `close_connection` does `conn_guard.take()` (our
 /// `connection.rs:free_handle`), the inner `Connection` is moved out of
 /// `Mutex<Option<Connection>>` and dropped, so the deref chain above reads a
@@ -30,8 +29,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 /// path AND from GC-drop of a live blob whose connection was already closed. The
 /// native build hid it because the moved-from bytes read benignly on the
 /// `SQLITE_OK` path; a different `Option` layout would instead panic in `Drop`,
-/// and rustler 0.38 resource destructors have no `catch_unwind`, so that panic
-/// unwinds into C and crashes the BEAM.
+/// which rustler catches only from 0.39 on.
 ///
 /// The C `sqlite3*` itself never dangles: this blob's pointer cell is shared
 /// with the connection's child registry, so closing the connection closes the
@@ -44,7 +42,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 /// handle and call the `sqlite3_*` C functions directly under the connection
 /// `Mutex`. `session.rs` stores a `Session<'static>` safely ONLY because
 /// rusqlite `Session` holds `PhantomData<&Connection>` (`session.rs:26`), so its
-/// `Drop` touches only the raw `self.s` (`session.rs:207`) and never derefs the
+/// `Drop` touches only the raw `self.s` (`session.rs:213`) and never derefs the
 /// connection. That is a fragile distinction — do NOT "unify" the two resources
 /// by giving `XqliteSession` a real wrapper.
 ///

@@ -1781,7 +1781,7 @@ fn judge_image(bytes: &[u8], read_only: bool) -> Result<(), XqliteError> {
                         ffi::ErrorCode::DatabaseCorrupt => atoms::malformed(),
                         _ => atoms::not_a_database(),
                     },
-                    code: failure.extended_code,
+                    code: failure.extended_code.get(),
                 }
             }
             other => XqliteError::from(other),
@@ -1973,7 +1973,7 @@ unsafe fn send_backup_progress(
 ) {
     use crate::hook_util::{make_atom, send_message_to_pid};
     use rustler::sys::{
-        ERL_NIF_TERM, enif_make_int64, enif_make_map_from_arrays, enif_make_tuple_from_array,
+        ErlNifTerm, enif_make_int64, enif_make_map_from_arrays, enif_make_tuple_from_array,
     };
 
     // SAFETY: All enif_* calls operate on a freshly allocated msg_env.
@@ -1993,7 +1993,7 @@ unsafe fn send_backup_progress(
                 count(counts.map(|(_, total)| total)),
                 make_atom(msg_env, status),
             ];
-            let mut map: ERL_NIF_TERM = 0;
+            let mut map = ErlNifTerm::default();
             // Only duplicate keys make the map fail, and these three are distinct.
             let made = enif_make_map_from_arrays(
                 msg_env,

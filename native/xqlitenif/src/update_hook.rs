@@ -37,7 +37,7 @@ impl UpdateSubscriber {
 /// `user_data` is the update `HookList` inside the connection's resource,
 /// registered once at open. Its destructor removes the hook before the
 /// `Connection` leaves it, a poisoned slot's `conn` field drops first, and
-/// rusqlite's close clears the update hook before `sqlite3_close`, so the
+/// `close/1` closes the connection inside the live resource, so the
 /// list outlives every call. The two names are NUL-terminated strings
 /// SQLite keeps valid for the call; `make_binary` copies them into the
 /// message environment before the send.

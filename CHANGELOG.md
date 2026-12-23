@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The bundled SQLite is 3.55.0.** It moves from 3.53.2, with rusqlite from 0.40.2
+  to 0.44.0 and the rustler crate from 0.38.0 to 0.39.0. The largest `mmap_size`
+  moves with it, from 2 147 418 112 bytes to 64 GiB (68 719 476 736), in
+  `Xqlite.Pragma.put/3` and in the open options. The crate now sets
+  `SQLITE_ENABLE_MEMORY_MANAGEMENT` itself, because the newer libsqlite3-sys no
+  longer does: at a heap limit SQLite still frees cached pages before it reports
+  that memory ran out. A source build needs the same Rust as before, 1.100.
+
+- **A close that SQLite declines leaves the connection as it was.** Before, a
+  connection that `Xqlite.close/1` could not close stayed open without its update,
+  commit and rollback hooks, its progress handler and its authorizer. It now keeps
+  all of them. `Xqlite.close/1` still sends no `{:xqlite_rollback}` for a
+  transaction it rolls back.
+
+- **A panic in a resource destructor no longer ends the VM.** rustler 0.39 catches
+  it. No such panic is known in xqlite.
+
 - **Breaking: Elixir 1.18 is required, and OTP 26 is no longer tested.**
   `mix.exs` asks for `~> 1.18`, where it asked for `~> 1.17`. The oldest
   pair CI runs is Elixir 1.18 on OTP 27; Elixir 1.17 and OTP 26 left its
@@ -54,7 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nimble_options 1.2.0, telemetry 1.4.3 and the development tools.
 
 - **The Rust crate allocates its binaries and serializes a database with its
-  own calls.** The next rustler and rusqlite releases change two calls the
+  own calls.** rustler 0.39 and rusqlite 0.44 change two calls the
   crate used: rustler 0.39's `OwnedBinary::new` ends the whole VM when the
   allocation fails, and `Connection::serialize` in rusqlite 0.44 panics when
   SQLite gives no image and no error code, as for an empty database it cannot
@@ -79,8 +96,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as it already did for the update hook. From 0.41 on, rusqlite keeps such a
   closure in memory that SQLite frees at the start of a close, before it rolls
   an open transaction back and calls the rollback hook, so closing a connection
-  inside a transaction would read freed memory. This version uses rusqlite
-  0.40, which is not affected; the change makes the newer versions safe to
+  inside a transaction would read freed memory. xqlite 0.16.0 used rusqlite
+  0.40, which is not affected; the change is what made rusqlite 0.44 safe to
   take. Every `{:xqlite_commit}` and `{:xqlite_rollback}` message is the same
   as before, and `Xqlite.close/1` still sends none for the transaction it rolls
   back.

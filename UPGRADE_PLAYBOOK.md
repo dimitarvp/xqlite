@@ -18,7 +18,7 @@ here is optional on a bump that changes the bundled SQLite version.
    toolchain a source build needs. From the crate directory:
 
    ```bash
-   cargo metadata --format-version 1 --locked --filter-platform x86_64-unknown-linux-gnu | jq -r '[.packages[] | select(.rust_version != null)] | max_by(.rust_version) | "\(.name) \(.rust_version)"'
+   cargo metadata --format-version 1 --locked --filter-platform x86_64-unknown-linux-gnu | jq -r '[.packages[] | select(.rust_version != null)] | max_by(.rust_version | split(".") | map(tonumber)) | "\(.name) \(.rust_version)"'
    ```
 
    That number is a metadata-wide maximum — an upper bound, not a
@@ -44,6 +44,9 @@ here is optional on a bump that changes the bundled SQLite version.
    - `ENABLE_STMT_SCANSTATUS` present (explain_analyze needs it; set
      via the cargo `[env]` section, and cargo must run from the crate
      directory, not via `--manifest-path`).
+   - `ENABLE_MEMORY_MANAGEMENT` present (set the same way: without it an
+     allocation at a heap limit fails where SQLite would have freed cached
+     pages; `test/nif/serialize_out_of_memory_test.exs` guards it).
    - `ENABLE_API_ARMOR` present (the safety net under the raw FFI
      paths — never remove).
    - `THREADSAFE=1` present (the shared-globals contention story in

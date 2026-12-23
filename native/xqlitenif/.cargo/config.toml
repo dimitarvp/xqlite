@@ -3,13 +3,15 @@
 # the API returns SQLITE_MISUSE. Paid cost: a few counters tracked per
 # prepared statement. Benefit: per-scan row counts, loop counts, and
 # estimated rows, which drive `Xqlite.explain_analyze/3`.
-LIBSQLITE3_FLAGS = { value = "-DSQLITE_ENABLE_STMT_SCANSTATUS=1", force = true }
+# ENABLE_MEMORY_MANAGEMENT lets SQLite free cached pages when an allocation would
+# pass a heap limit, instead of failing it; libsqlite3-sys 0.41 no longer sets it.
+LIBSQLITE3_FLAGS = { value = "-DSQLITE_ENABLE_STMT_SCANSTATUS=1 -DSQLITE_ENABLE_MEMORY_MANAGEMENT", force = true }
 
 # rustler wraps every NIF — argument decoding included — in `catch_unwind`, so
 # a Rust panic becomes a catchable `:nif_panicked` instead of killing the VM.
 # That guard only works while panics unwind. A cargo config file outranks the
-# manifest's `[profile.*]`, so a machine-wide `panic = "abort"` would silently
-# disarm it; these two lines outrank that one.
+# manifest's `[profile.*]`, and rustler does not compile under a machine-wide
+# `panic = "abort"`; these two lines outrank that one.
 [profile.release]
 panic = "unwind"
 

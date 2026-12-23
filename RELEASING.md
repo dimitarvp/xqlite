@@ -144,7 +144,9 @@ asks for confirmation. What ships is `package/0` in `mix.exs`, with
 dependent projects' task lists. `native/xqlitenif/.cargo` is on that list
 and load-bearing: it carries the `LIBSQLITE3_FLAGS` that turn on
 `SQLITE_ENABLE_STMT_SCANSTATUS`, without which a user's source build has
-no working `explain_analyze`. Account setup bites once per machine:
+no working `explain_analyze`, and `SQLITE_ENABLE_MEMORY_MANAGEMENT`,
+without which it runs out of memory at a heap limit that cached pages
+fill. Account setup bites once per machine:
 
 - Hex 2.5 and newer authenticate through `mix hex.user auth`, an OAuth
   device flow. Without TOTP two-factor on the hex.pm account the token

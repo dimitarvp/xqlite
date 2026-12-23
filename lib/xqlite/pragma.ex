@@ -82,7 +82,7 @@ defmodule Xqlite.Pragma do
   @heap_limit 1..0x7FFFFFFFFFFFFFFF
   @worker_threads 0..8
   @journal_size 0..0x7FFFFFFFFFFFFFFF
-  @mmap_size 0..0x7FFF0000
+  @mmap_size 0..0x1000000000
 
   @true_words ~w(on yes true)
   @false_words ~w(off no false)

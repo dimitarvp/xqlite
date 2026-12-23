@@ -42,7 +42,7 @@
 
 use crate::error::XqliteError;
 use rustler::sys::{
-    ERL_NIF_TERM, ErlNifEnv, enif_alloc_env, enif_free_env, enif_make_atom_len,
+    ErlNifEnv, ErlNifTerm, enif_alloc_env, enif_free_env, enif_make_atom_len,
     enif_make_new_binary, enif_send,
 };
 use rustler::types::LocalPid;
@@ -57,7 +57,7 @@ use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 /// `env` must be a live environment (a message env the caller owns for the
 /// duration of the call); the returned term belongs to it.
 #[inline]
-pub(crate) unsafe fn make_atom(env: *mut ErlNifEnv, name: &[u8]) -> ERL_NIF_TERM {
+pub(crate) unsafe fn make_atom(env: *mut ErlNifEnv, name: &[u8]) -> ErlNifTerm {
     // SAFETY: env is a valid msg_env; name is a valid byte slice.
     unsafe { enif_make_atom_len(env, name.as_ptr().cast(), name.len()) }
 }
@@ -67,11 +67,11 @@ pub(crate) unsafe fn make_atom(env: *mut ErlNifEnv, name: &[u8]) -> ERL_NIF_TERM
 /// `env` must be a live environment (a message env the caller owns for the
 /// duration of the call); the returned term and its buffer belong to it.
 #[inline]
-pub(crate) unsafe fn make_binary(env: *mut ErlNifEnv, data: &[u8]) -> ERL_NIF_TERM {
+pub(crate) unsafe fn make_binary(env: *mut ErlNifEnv, data: &[u8]) -> ErlNifTerm {
     // SAFETY: env is valid; enif_make_new_binary returns a buffer of
     // exactly data.len() bytes owned by msg_env.
     unsafe {
-        let mut term: ERL_NIF_TERM = 0;
+        let mut term = ErlNifTerm::default();
         let buf = enif_make_new_binary(env, data.len(), &mut term);
         std::ptr::copy_nonoverlapping(data.as_ptr(), buf, data.len());
         term
@@ -86,7 +86,7 @@ pub(crate) unsafe fn make_binary(env: *mut ErlNifEnv, data: &[u8]) -> ERL_NIF_TE
 /// where a NULL `caller_env` is allowed ("Sending from a callback" above).
 pub(crate) unsafe fn send_message_to_pid<F>(pid: &LocalPid, build: F)
 where
-    F: FnOnce(*mut ErlNifEnv) -> Option<ERL_NIF_TERM>,
+    F: FnOnce(*mut ErlNifEnv) -> Option<ErlNifTerm>,
 {
     // SAFETY: enif_send never takes ownership of the environment, so only the guard frees it.
     let msg_env = DropGuard::new(unsafe { enif_alloc_env() }, |env| unsafe {

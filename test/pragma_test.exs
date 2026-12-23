@@ -1149,7 +1149,7 @@ defmodule XqlitePragmaTest do
       journal_size_limit: one_of([constant(:unlimited), integer(0..0x7FFFFFFFFFFFFFFF)]),
       locking_mode: member_of([:normal, :exclusive]),
       max_page_count: one_of([integer(1..8), integer(1..4_294_967_294)]),
-      mmap_size: integer(0..0x7FFF0000),
+      mmap_size: integer(0..0x1000000000),
       secure_delete: member_of([false, true, :fast]),
       threads: integer(0..8),
       wal_autocheckpoint: one_of([constant(:off), integer(1..0x7FFFFFFF)])

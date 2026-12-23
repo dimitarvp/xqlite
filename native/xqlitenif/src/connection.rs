@@ -320,12 +320,17 @@ impl Drop for XqliteConn {
             if let Err(job) = release::send(close) {
                 job.run();
             }
+        } else if let Err(poisoned) = self.conn.get_mut()
+            && let Some(conn) = poisoned.into_inner()
+        {
+            // SAFETY: as above. The field's drop would call the hook if it ends a transaction.
+            unsafe { ffi::sqlite3_rollback_hook(conn.handle(), None, std::ptr::null_mut()) };
         }
     }
 }
 
 /// The boxes two raw callbacks read through the pointer SQLite hands back, freed
-/// only once the connection has closed, whatever rusqlite's close does first:
+/// only once the connection has closed, which leaves both callbacks installed:
 /// `XqliteConn` declares this field after `conn`, and a dropped connection's close
 /// job frees it after the close.
 #[derive(Debug, Default)]
@@ -443,7 +448,7 @@ pub(crate) fn handle_open_result(
             RusqliteError::SqliteFailure(ffi_err, msg_opt) => {
                 XqliteError::CannotOpenDatabase {
                     path,
-                    code: ffi_err.extended_code,
+                    code: ffi_err.extended_code.get(),
                     message: msg_opt.unwrap_or_else(|| ffi_err.to_string()),
                 }
             }
@@ -467,7 +472,7 @@ pub(crate) fn close_connection(handle: &ResourceArc<XqliteConn>) -> Result<(), X
             // other thread is inside a `sqlite3_*` call on this handle, and
             // every registered cell holds null or a handle opened on it.
             unsafe { handle.release_children(conn.handle())? };
-            free_handle(&mut conn_guard)
+            free_handle(handle, &mut conn_guard)
         }
     }
 }
@@ -476,15 +481,17 @@ pub(crate) fn close_connection(handle: &ResourceArc<XqliteConn>) -> Result<(), X
 /// would discard it inside rusqlite's `Drop`. A refused close hands the
 /// connection back, so it goes into the slot again and can be closed later;
 /// its children are gone either way, the drain having run first.
-fn free_handle(conn_slot: &mut Option<Connection>) -> Result<(), XqliteError> {
-    match conn_slot.take() {
+fn free_handle(handle: &XqliteConn, slot: &mut Option<Connection>) -> Result<(), XqliteError> {
+    match slot.take() {
         None => Ok(()),
-        Some(conn) => match conn.close() {
-            Ok(()) => Ok(()),
-            Err((conn, err)) => {
-                *conn_slot = Some(conn);
-                Err(XqliteError::from(err))
-            }
+        // SAFETY: the Mutex is held and `handle` owns the list. The close could call the hook.
+        Some(conn) => unsafe {
+            ffi::sqlite3_rollback_hook(conn.handle(), None, std::ptr::null_mut());
+            conn.close().map_err(|(conn, err)| {
+                rollback_hook::install_callback(&conn, &handle.rollback_hook);
+                *slot = Some(conn);
+                XqliteError::from(err)
+            })
         },
     }
 }
@@ -516,7 +523,7 @@ fn judge<R>(
 
     result.map_err(|error| match error {
         // SQLite's "statements in progress" to a COMMIT or RELEASE beside this connection's
-        // own running write, given without asking (sqlite3.c:100503-100512, :100379-100386).
+        // own running write, given without asking (sqlite3.c:102160-102169, :102036-102043).
         XqliteError::DatabaseBusy { .. } if !asked && transaction::write_mid_run(conn) => {
             XqliteError::StatementMidRun
         }
@@ -540,7 +547,7 @@ fn judge<R>(
             }
         }
         // Another answer SQLite gave after asking: `schemaIsValid` skips its check on a busy
-        // read lock, and the cached schema answered (sqlite3.c:148275-148280). A batch's is
+        // read lock, and the cached schema answered (sqlite3.c:152141-152146). A batch's is
         // made in `query.rs:core_execute_batch`, with the text still to run.
         answered if asked && crate::error::is_sqlite_answer(&answered) => {
             XqliteError::DatabaseBusy {
@@ -600,15 +607,18 @@ mod tests {
     // `sqlite3_close` refuse: the connection comes back with the error, which
     // this crate classifies rather than discards.
     #[test]
-    fn a_refused_close_answers_the_classified_error() {
-        let conn = Connection::open_in_memory().expect("an in-memory connection");
+    fn a_refused_close_answers_the_classified_error_and_keeps_the_rollback_hook() {
+        let handle = open_handle();
+        let mut slot = handle.conn.lock().expect("an unpoisoned lock");
+        let conn = slot.as_ref().expect("an open connection");
         let sql = CString::new("SELECT 1").expect("SQL without a NUL byte");
         let mut stmt: *mut ffi::sqlite3_stmt = std::ptr::null_mut();
 
-        // SAFETY: the connection outlives the call, `sql` is a valid
+        // SAFETY: the connection outlives the calls, `sql` is a valid
         // NUL-terminated string, `stmt` is valid for writing, and the
         // statement left behind is finalized below.
         let rc = unsafe {
+            rollback_hook::install_callback(conn, &handle.rollback_hook);
             ffi::sqlite3_prepare_v2(
                 conn.handle(),
                 sql.as_ptr(),
@@ -619,16 +629,22 @@ mod tests {
         };
         assert_eq!(rc, ffi::SQLITE_OK);
 
-        let (conn, err) = conn.close().expect_err("a close SQLite refuses");
-        assert!(matches!(
-            XqliteError::from(err),
-            XqliteError::DatabaseBusy { .. }
-        ));
+        let refused = free_handle(&handle, &mut slot);
+        assert!(matches!(refused, Err(XqliteError::DatabaseBusy { .. })));
 
+        let conn = slot.as_ref().expect("the connection SQLite kept open");
         // SAFETY: `stmt` is the statement prepared above on `conn`, which is
         // still open because the close was refused, and nothing else holds it.
-        assert_eq!(unsafe { ffi::sqlite3_finalize(stmt) }, ffi::SQLITE_OK);
-        assert!(conn.close().is_ok());
+        let (rc, hook_argument) = unsafe {
+            let rc = ffi::sqlite3_finalize(stmt);
+            (
+                rc,
+                ffi::sqlite3_rollback_hook(conn.handle(), None, std::ptr::null_mut()),
+            )
+        };
+        assert_eq!(rc, ffi::SQLITE_OK);
+        assert!(std::ptr::eq(hook_argument.cast(), &handle.rollback_hook));
+        assert!(free_handle(&handle, &mut slot).is_ok() && slot.is_none());
     }
 
     struct CountOnDrop(Arc<BusySlotFlags>, Arc<AtomicUsize>);
@@ -673,14 +689,14 @@ mod tests {
         }
     }
 
-    // rusqlite frees a commit hook's closure inside the close, so the witness in
-    // it counts the busy flags' owners while the connection closes.
+    // rusqlite keeps a commit hook's closure as client data, which SQLite's close frees,
+    // so the witness in it counts the busy flags' owners while the connection closes.
     fn close_with_a_witness(release_panics: bool) {
         let handle = open_handle();
         let recorded = Arc::new(AtomicUsize::new(0));
         let owners = {
-            let guard = handle.conn.lock().expect("an unpoisoned lock");
-            let conn = guard.as_ref().expect("an open connection");
+            let mut guard = handle.conn.lock().expect("an unpoisoned lock");
+            let conn = guard.as_mut().expect("an open connection");
             crate::authorizer::set(conn, &handle, HashSet::new()).expect("an authorizer");
             let witness = CountOnDrop(Arc::clone(&handle.busy_flags), Arc::clone(&recorded));
             let hook = move || witness.0.asked();
@@ -710,6 +726,27 @@ mod tests {
         assert!(catch_unwind(AssertUnwindSafe(|| drop(hold))).is_err());
         let next = handle.conn.try_lock();
         assert!(matches!(next, Err(TryLockError::Poisoned(_))));
+    }
+
+    #[test]
+    fn a_poisoned_connection_closes_with_its_rollback_hook_off() {
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        extern "C" fn count_call(_: *mut std::ffi::c_void) {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+        }
+        let handle = open_handle();
+        let poisoned = catch_unwind(AssertUnwindSafe(|| {
+            let hold = handle.conn.lock().expect("an unpoisoned lock");
+            let conn = hold.as_ref().expect("an open connection");
+            conn.execute_batch("BEGIN").expect("an open transaction");
+            let null = std::ptr::null_mut();
+            // SAFETY: the lock is held, and the hook reads no argument.
+            unsafe { ffi::sqlite3_rollback_hook(conn.handle(), Some(count_call), null) };
+            panic!("a call that panics");
+        }));
+        assert!(poisoned.is_err() && handle.conn.is_poisoned());
+        drop(handle);
+        assert_eq!(CALLS.load(Ordering::SeqCst), 0);
     }
 
     #[test]

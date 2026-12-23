@@ -11,7 +11,7 @@ defmodule Xqlite.OpenOptsTest do
     {:cache_size, :pages, 0, 0x7FFFFFFF},
     {:cache_size, :kib, 1, 0x80000000},
     {:wal_autocheckpoint, nil, 1, 0x7FFFFFFF},
-    {:mmap_size, nil, 0, 0x7FFF0000}
+    {:mmap_size, nil, 0, 0x1000000000}
   ]
 
   # ---------------------------------------------------------------------------

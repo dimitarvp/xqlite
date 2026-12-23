@@ -359,9 +359,9 @@ wait inside the native call) and the new code ran alternately, run by run,
 runs, the worst run in brackets; every other setting is xqlite's default.
 
 Machine: macOS 15.8.1 on an Intel Xeon W-2150B (10 cores, 20 hardware
-threads) with 64 GB, Erlang/OTP 29, Elixir 1.20.4, the bundled SQLite
-3.53.2, the default 10 dirty I/O threads, and other work on the machine (a
-load average of 2 to 8.5 during the runs).
+threads) with 64 GB, Erlang/OTP 29, Elixir 1.20.4, SQLite 3.53.2 (the
+version bundled then), the default 10 dirty I/O threads, and other work on
+the machine (a load average of 2 to 8.5 during the runs).
 
 | journal | writers | shape | writes/s before → after | longest wait ms before → after | `SELECT 1` gap ms before → after | `File.read/1` gap ms before → after | busy errors per run before → after |
 |---|---|---|---|---|---|---|---|

@@ -335,3 +335,28 @@ fn on_load(_env: Env, _info: Term) -> bool {
 }
 
 rustler::init!("Elixir.XqliteNIF", load = on_load);
+
+// rustler links these by name on Linux; the unit tests call none and run without the VM.
+#[cfg(test)]
+macro_rules! vm_functions {
+    ($($name:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        extern "C" fn $name() {
+            panic!(concat!(stringify!($name), " needs a running VM"))
+        }
+    )* };
+}
+
+#[cfg(test)]
+vm_functions! {
+    enif_alloc_binary enif_alloc_env enif_alloc_resource enif_free_env enif_get_atom
+    enif_get_atom_length enif_get_double enif_get_int enif_get_list_cell enif_get_local_pid
+    enif_get_long enif_get_map_value enif_get_resource enif_get_tuple enif_get_uint
+    enif_get_ulong enif_inspect_binary enif_is_atom enif_is_empty_list enif_is_identical
+    enif_keep_resource enif_make_atom_len enif_make_badarg enif_make_binary enif_make_copy
+    enif_make_double enif_make_int enif_make_list_from_array enif_make_long
+    enif_make_map_from_arrays enif_make_map_put enif_make_new_atom_len enif_make_new_binary
+    enif_make_new_map enif_make_resource enif_make_resource_binary enif_make_tuple_from_array
+    enif_make_uint enif_make_ulong enif_raise_exception enif_release_binary
+    enif_release_resource enif_schedule_nif enif_send enif_snprintf enif_term_type
+}

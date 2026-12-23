@@ -100,7 +100,7 @@ pub(crate) fn register(pid: LocalPid) -> Result<u64, XqliteError> {
         .map_err(|e| XqliteError::LockError(e.to_string()))?;
 
     if !MASTER_INSTALLED.load(Ordering::Acquire) {
-        // SAFETY: SQLite 3.53.2 takes SQLITE_CONFIG_LOG at any time, as two word stores
+        // SAFETY: SQLite 3.55.0 takes SQLITE_CONFIG_LOG at any time, as two word stores
         // that `sqlite3_log` reads on any thread without a lock; MASTER_INSTALLED makes this
         // the one install, from no callback to ours with a NULL argument, so a reader sees
         // none or ours. The callback calls no SQLite function; it only sends Erlang messages.

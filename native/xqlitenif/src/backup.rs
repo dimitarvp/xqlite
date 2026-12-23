@@ -65,7 +65,7 @@ fn open_file(path: &str, flags: OpenFlags) -> Result<Connection, XqliteError> {
     let conn = Connection::open_with_flags(path, flags).map_err(|err| match err {
         rusqlite::Error::SqliteFailure(ffi_err, message) => XqliteError::CannotOpenDatabase {
             path: path.to_string(),
-            code: ffi_err.extended_code,
+            code: ffi_err.extended_code.get(),
             message: message.unwrap_or_else(|| ffi_err.to_string()),
         },
         other => XqliteError::from(other),
@@ -92,11 +92,11 @@ fn run(
         let step = match backup.step(pages) {
             Err(rusqlite::Error::SqliteFailure(error, _))
                 if matches!(
-                    error.extended_code & 0xFF,
+                    error.extended_code.get() & 0xFF,
                     ffi::SQLITE_BUSY | ffi::SQLITE_LOCKED
                 ) =>
             {
-                break error.extended_code;
+                break error.extended_code.get();
             }
             step => step?,
         };
