@@ -1,7 +1,7 @@
 defmodule Xqlite.ConnectionLimitLawTest do
   @moduledoc """
   `Xqlite.get_limit/2` reads and `Xqlite.put_limit/3` sets one of SQLite's
-  thirteen per-connection limits; a write answers the value now in force.
+  sixteen per-connection limits; a write answers the value now in force.
 
   The law: for a category and a value between 0 and 2^31-1, the value that
   takes effect is the one asked for, clamped down to the category's own
@@ -11,7 +11,7 @@ defmodule Xqlite.ConnectionLimitLawTest do
 
   Outside that domain the write is refused rather than clamped, before the
   category is looked at, and the limit stays. An
-  atom naming none of the thirteen answers
+  atom naming none of the sixteen answers
   `{:error, {:invalid_limit_category, _}}`.
   """
 
@@ -38,7 +38,10 @@ defmodule Xqlite.ConnectionLimitLawTest do
     :variable_number,
     :trigger_depth,
     :worker_threads,
-    :parser_depth
+    :parser_depth,
+    :schema,
+    :trigger_steps,
+    :ctes
   ]
 
   @length_floor 30
@@ -90,6 +93,52 @@ defmodule Xqlite.ConnectionLimitLawTest do
 
       assert_raise ArgumentError, fn -> apply(NIF, :put_limit, [conn, :length, 1.5]) end
       assert_raise ArgumentError, fn -> apply(NIF, :put_limit, [conn, :length, 1 <<< 64]) end
+    end
+
+    test "past :schema a CREATE and then every table read fail, until it is raised",
+         %{conn: conn} do
+      assert {:ok, _} = Xqlite.execute(conn, "CREATE TABLE kept (x)")
+      assert {:ok, 1} = Xqlite.put_limit(conn, :schema, 1)
+
+      for sql <- ["CREATE TABLE extra (x)", "SELECT x FROM kept"] do
+        assert {:error, {:sqlite_failure, 4, 4, _message}} = Xqlite.execute(conn, sql)
+      end
+
+      assert {:ok, 0} = Xqlite.put_limit(conn, :schema, 0)
+      assert {:error, {:sqlite_failure, 1, 1, _}} = Xqlite.execute(conn, "SELECT x FROM kept")
+
+      # sqlite_schema counts itself, so two tables make three objects.
+      assert {:ok, 3} = Xqlite.put_limit(conn, :schema, 3)
+      assert {:ok, _} = Xqlite.execute(conn, "SELECT x FROM kept")
+      assert {:ok, _} = Xqlite.execute(conn, "CREATE TABLE extra (x)")
+    end
+
+    test "past :trigger_steps a CREATE TRIGGER fails, and so does reading a stored one",
+         %{conn: conn} do
+      trigger = "CREATE TRIGGER two AFTER INSERT ON t BEGIN SELECT 1; SELECT 2; END"
+      assert {:ok, _} = Xqlite.execute(conn, "CREATE TABLE t (x)")
+      assert {:ok, 1} = Xqlite.put_limit(conn, :trigger_steps, 1)
+      assert {:error, {:sqlite_failure, 1, 1, _message}} = Xqlite.execute(conn, trigger)
+      assert {:ok, 2} = Xqlite.put_limit(conn, :trigger_steps, 2)
+      assert {:ok, _} = Xqlite.execute(conn, trigger)
+
+      assert {:ok, 1} = Xqlite.put_limit(conn, :trigger_steps, 1)
+      assert :ok = NIF.execute_batch(conn, "PRAGMA writable_schema = RESET")
+      assert {:error, {:sqlite_failure, 11, 11, _}} = Xqlite.execute(conn, "SELECT x FROM t")
+      assert {:ok, 2} = Xqlite.put_limit(conn, :trigger_steps, 2)
+      assert {:ok, _} = Xqlite.execute(conn, "SELECT x FROM t")
+    end
+
+    test "at :ctes a statement that reads a CTE fails, and 0 turns the check off",
+         %{conn: conn} do
+      sql = "WITH a AS (SELECT 1 AS x) SELECT x FROM a"
+      assert {:ok, 1} = Xqlite.put_limit(conn, :ctes, 1)
+      assert {:error, {:sqlite_failure, 1, 1, _message}} = Xqlite.query(conn, sql)
+
+      for limit <- [2, 0] do
+        assert {:ok, ^limit} = Xqlite.put_limit(conn, :ctes, limit)
+        assert {:ok, %{rows: [[1]]}} = Xqlite.query(conn, sql)
+      end
     end
 
     property "a write answers the value SQLite keeps, and the next read agrees",

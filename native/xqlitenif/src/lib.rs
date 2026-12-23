@@ -147,8 +147,7 @@ pub(crate) mod atoms {
         key,
         list,
         limit,
-        // The thirteen categories `sqlite3_limit` takes, in SQLite's own
-        // order.
+        // The categories `sqlite3_limit` takes, in SQLite's own order.
         length,
         sql_length,
         column,
@@ -162,6 +161,9 @@ pub(crate) mod atoms {
         trigger_depth,
         worker_threads,
         parser_depth,
+        schema,
+        trigger_steps,
+        ctes,
         literal,
         live,
         lock_error,

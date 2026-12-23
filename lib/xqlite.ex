@@ -268,7 +268,7 @@ defmodule Xqlite do
   gave, the way `:read_only_database` does. SQLite defines no extended code
   for this result today, so that code is the plain one.
 
-  `:invalid_limit_category` is an atom naming none of the thirteen limits
+  `:invalid_limit_category` is an atom naming none of the sixteen limits
   `Xqlite.get_limit/2` takes, and `:invalid_limit_value` a limit value outside
   `0..2_147_483_647`.
 
@@ -3467,15 +3467,15 @@ defmodule Xqlite do
   `{:ok, value}`. No telemetry is emitted. `category` is one of `:length`, `:sql_length`, `:column`, `:expr_depth`,
   `:compound_select`, `:vdbe_op`, `:function_arg`, `:attached`,
   `:like_pattern_length`, `:variable_number`, `:trigger_depth`,
-  `:worker_threads` and `:parser_depth`. Any other atom answers
-  `{:error, {:invalid_limit_category, category}}`; a term that is no atom
-  raises `FunctionClauseError`.
+  `:worker_threads`, `:parser_depth`, `:schema`, `:trigger_steps` and `:ctes`.
+  Any other atom answers `{:error, {:invalid_limit_category, category}}`; a
+  term that is no atom raises `FunctionClauseError`.
   """
   @spec get_limit(conn(), atom()) :: {:ok, non_neg_integer()} | error()
   def get_limit(conn, category) when is_atom(category), do: XqliteNIF.get_limit(conn, category)
 
   @doc """
-  Sets one of the thirteen limits `get_limit/2` names and answers
+  Sets one of the sixteen limits `get_limit/2` names and answers
   `{:ok, value}`, the value now in force, read back under the same lock:
   SQLite lowers a value to its compile-time ceiling for the category and
   raises `:length` to 30. No telemetry is emitted. An integer outside
@@ -3485,6 +3485,22 @@ defmodule Xqlite do
 
   `:length` bounds every TEXT or BLOB parameter a function binds
   (`:value_too_large`) and every value SQLite reads or builds (`:too_big`).
+
+  `:schema` bounds the tables, indexes, views and triggers of one database,
+  `sqlite_schema` itself included: a `CREATE` past it answers `{:error,
+  {:sqlite_failure, 4, 4, message}}`, and so does every later read of a table
+  while the stored schema is past it (code 1 at a limit of 0), until the limit
+  is raised.
+
+  `:trigger_steps` bounds the statements in one trigger: a longer `CREATE
+  TRIGGER` answers `{:error, {:sqlite_failure, 1, 1, message}}`, and a longer
+  trigger already stored makes SQLite answer code 11, a malformed schema, when
+  it next loads the schema, until the limit is raised.
+
+  `:ctes` bounds the common table expressions in one statement, and SQLite
+  counts the statement's other tables with them: a statement that reads a CTE
+  and reaches the limit answers `{:error, {:sqlite_failure, 1, 1, message}}`,
+  so 1 rejects every read of a CTE, and 0 turns the check off.
 
   ## Examples
 

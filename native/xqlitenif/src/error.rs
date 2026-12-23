@@ -358,7 +358,6 @@ pub(crate) enum XqliteError {
         key: Atom,
         value: u32,
     },
-    // A limit category naming none of SQLite's thirteen.
     InvalidLimitCategory {
         category: Atom,
     },

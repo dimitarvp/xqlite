@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Three more limits in `Xqlite.get_limit/2` and `Xqlite.put_limit/3`**, and in
+  the raw `XqliteNIF` functions: `:schema` (the tables, indexes, views and
+  triggers of one database), `:trigger_steps` (the statements in one trigger) and
+  `:ctes` (the common table expressions in one statement; 0 turns the check off).
+  They are new in SQLite 3.55 and make sixteen categories. Before, the three atoms
+  returned `{:error, {:invalid_limit_category, _}}`. The documentation of
+  `Xqlite.put_limit/3` says what SQLite answers when each one is passed.
+
 ### Changed
 
 - **The bundled SQLite is 3.55.0.** It moves from 3.53.2, with rusqlite from 0.40.2

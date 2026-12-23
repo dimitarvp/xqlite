@@ -67,6 +67,9 @@ fn category_id(category: Atom) -> Result<c_int, XqliteError> {
         (atoms::trigger_depth(), ffi::SQLITE_LIMIT_TRIGGER_DEPTH),
         (atoms::worker_threads(), ffi::SQLITE_LIMIT_WORKER_THREADS),
         (atoms::parser_depth(), ffi::SQLITE_LIMIT_PARSER_DEPTH),
+        (atoms::schema(), ffi::SQLITE_LIMIT_SCHEMA),
+        (atoms::trigger_steps(), ffi::SQLITE_LIMIT_TRIGGER_STEPS),
+        (atoms::ctes(), ffi::SQLITE_LIMIT_CTES),
     ];
 
     table
