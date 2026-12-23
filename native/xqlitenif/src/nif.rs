@@ -1971,48 +1971,43 @@ unsafe fn send_backup_progress(
     counts: Option<(std::ffi::c_int, std::ffi::c_int)>,
     status: &[u8],
 ) {
-    use crate::hook_util::make_atom;
+    use crate::hook_util::{make_atom, send_message_to_pid};
     use rustler::sys::{
-        ERL_NIF_TERM, enif_alloc_env, enif_free_env, enif_make_int64,
-        enif_make_map_from_arrays, enif_make_tuple_from_array, enif_send,
+        ERL_NIF_TERM, enif_make_int64, enif_make_map_from_arrays, enif_make_tuple_from_array,
     };
 
     // SAFETY: All enif_* calls operate on a freshly allocated msg_env.
     unsafe {
-        let msg_env = enif_alloc_env();
+        send_message_to_pid(pid, |msg_env| {
+            let keys = [
+                make_atom(msg_env, b"remaining"),
+                make_atom(msg_env, b"total"),
+                make_atom(msg_env, b"status"),
+            ];
+            let count = |value: Option<std::ffi::c_int>| match value {
+                Some(value) => enif_make_int64(msg_env, i64::from(value)),
+                None => make_atom(msg_env, b"nil"),
+            };
+            let values = [
+                count(counts.map(|(remaining, _)| remaining)),
+                count(counts.map(|(_, total)| total)),
+                make_atom(msg_env, status),
+            ];
+            let mut map: ERL_NIF_TERM = 0;
+            // Only duplicate keys make the map fail, and these three are distinct.
+            let made = enif_make_map_from_arrays(
+                msg_env,
+                keys.as_ptr(),
+                values.as_ptr(),
+                keys.len(),
+                &mut map,
+            );
 
-        let keys = [
-            make_atom(msg_env, b"remaining"),
-            make_atom(msg_env, b"total"),
-            make_atom(msg_env, b"status"),
-        ];
-        let count = |value: Option<std::ffi::c_int>| match value {
-            Some(value) => enif_make_int64(msg_env, i64::from(value)),
-            None => make_atom(msg_env, b"nil"),
-        };
-        let values = [
-            count(counts.map(|(remaining, _)| remaining)),
-            count(counts.map(|(_, total)| total)),
-            make_atom(msg_env, status),
-        ];
-        let mut map: ERL_NIF_TERM = 0;
-        // Only duplicate keys make the map fail, and these three are distinct.
-        let made = enif_make_map_from_arrays(
-            msg_env,
-            keys.as_ptr(),
-            values.as_ptr(),
-            keys.len(),
-            &mut map,
-        );
-
-        if made != 0 {
-            let elements = [make_atom(msg_env, b"xqlite_backup_progress"), map];
-            let tuple = enif_make_tuple_from_array(msg_env, elements.as_ptr(), 2);
-            let _ = enif_send(std::ptr::null_mut(), pid.as_c_arg(), msg_env, tuple);
-        }
-
-        // enif_send never takes ownership of msg_env; free it unconditionally.
-        enif_free_env(msg_env);
+            (made != 0).then(|| {
+                let elements = [make_atom(msg_env, b"xqlite_backup_progress"), map];
+                enif_make_tuple_from_array(msg_env, elements.as_ptr(), 2)
+            })
+        });
     }
 }
 

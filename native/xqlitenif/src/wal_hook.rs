@@ -8,9 +8,7 @@
 use crate::error::XqliteError;
 use crate::hook_util::{self, HookList};
 use rusqlite::{Connection, ffi};
-use rustler::sys::{
-    enif_alloc_env, enif_free_env, enif_make_int64, enif_make_tuple_from_array, enif_send,
-};
+use rustler::sys::{enif_make_int64, enif_make_tuple_from_array};
 use rustler::types::LocalPid;
 use std::os::raw::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -133,18 +131,14 @@ unsafe extern "C" fn wal_hook_callback(
 unsafe fn send_wal_to_pid(pid: &LocalPid, db_name: &[u8], pages: c_int) {
     // SAFETY: all enif_* calls operate on a freshly allocated msg_env.
     unsafe {
-        let msg_env = enif_alloc_env();
+        hook_util::send_message_to_pid(pid, |msg_env| {
+            let tag = hook_util::make_atom(msg_env, b"xqlite_wal");
+            let db_term = hook_util::make_binary(msg_env, db_name);
+            let pages_term = enif_make_int64(msg_env, pages as i64);
 
-        let tag = hook_util::make_atom(msg_env, b"xqlite_wal");
-        let db_term = hook_util::make_binary(msg_env, db_name);
-        let pages_term = enif_make_int64(msg_env, pages as i64);
-
-        let elements = [tag, db_term, pages_term];
-        let msg = enif_make_tuple_from_array(msg_env, elements.as_ptr(), 3);
-
-        let _res = enif_send(std::ptr::null_mut(), pid.as_c_arg(), msg_env, msg);
-
-        enif_free_env(msg_env);
+            let elements = [tag, db_term, pages_term];
+            Some(enif_make_tuple_from_array(msg_env, elements.as_ptr(), 3))
+        });
     }
 }
 

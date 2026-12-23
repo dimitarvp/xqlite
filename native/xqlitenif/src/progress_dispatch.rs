@@ -35,9 +35,7 @@
 use crate::error::XqliteError;
 use crate::hook_util::{self, HookList};
 use rusqlite::ffi;
-use rustler::sys::{
-    enif_alloc_env, enif_free_env, enif_make_int64, enif_make_tuple_from_array, enif_send,
-};
+use rustler::sys::{enif_make_int64, enif_make_tuple_from_array};
 use rustler::types::LocalPid;
 use std::os::raw::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
@@ -310,27 +308,25 @@ unsafe fn send_tick_to_pid(
 ) {
     // SAFETY: all enif_* calls operate on a freshly allocated msg_env.
     unsafe {
-        let msg_env = enif_alloc_env();
+        hook_util::send_message_to_pid(pid, |msg_env| {
+            let event_tag = hook_util::make_atom(msg_env, b"xqlite_progress");
+            let count_term = enif_make_int64(msg_env, count as i64);
+            let elapsed_term = enif_make_int64(msg_env, elapsed_ms as i64);
 
-        let event_tag = hook_util::make_atom(msg_env, b"xqlite_progress");
-        let count_term = enif_make_int64(msg_env, count as i64);
-        let elapsed_term = enif_make_int64(msg_env, elapsed_ms as i64);
+            let msg = match tag_bytes {
+                Some(bytes) => {
+                    let user_tag = hook_util::make_atom(msg_env, bytes);
+                    let elements = [event_tag, user_tag, count_term, elapsed_term];
+                    enif_make_tuple_from_array(msg_env, elements.as_ptr(), 4)
+                }
+                None => {
+                    let elements = [event_tag, count_term, elapsed_term];
+                    enif_make_tuple_from_array(msg_env, elements.as_ptr(), 3)
+                }
+            };
 
-        let msg = match tag_bytes {
-            Some(bytes) => {
-                let user_tag = hook_util::make_atom(msg_env, bytes);
-                let elements = [event_tag, user_tag, count_term, elapsed_term];
-                enif_make_tuple_from_array(msg_env, elements.as_ptr(), 4)
-            }
-            None => {
-                let elements = [event_tag, count_term, elapsed_term];
-                enif_make_tuple_from_array(msg_env, elements.as_ptr(), 3)
-            }
-        };
-
-        let _ = enif_send(std::ptr::null_mut(), pid.as_c_arg(), msg_env, msg);
-
-        enif_free_env(msg_env);
+            Some(msg)
+        });
     }
 }
 

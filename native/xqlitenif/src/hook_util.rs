@@ -3,7 +3,8 @@
 //! Four orthogonal concerns live here:
 //!
 //! * Term construction for messages sent back to Elixir (`make_atom`,
-//!   `make_binary`) — used by every hook that forwards events as
+//!   `make_binary`) and the one function that sends them
+//!   (`send_message_to_pid`) — used by every hook that forwards events as
 //!   `{:xqlite_*, ...}` tuples.
 //! * Single-subscriber atomic-slot lifecycle (`install_hook`,
 //!   `drop_hook`) — used by `busy_handler` and
@@ -40,7 +41,11 @@
 //! poisoned, or when no release thread takes the close job.
 
 use crate::error::XqliteError;
-use rustler::sys::{ERL_NIF_TERM, ErlNifEnv, enif_make_atom_len, enif_make_new_binary};
+use rustler::sys::{
+    ERL_NIF_TERM, ErlNifEnv, enif_alloc_env, enif_free_env, enif_make_atom_len,
+    enif_make_new_binary, enif_send,
+};
+use rustler::types::LocalPid;
 use std::ffi::CStr;
 use std::io::Write;
 use std::mem::DropGuard;
@@ -70,6 +75,26 @@ pub(crate) unsafe fn make_binary(env: *mut ErlNifEnv, data: &[u8]) -> ERL_NIF_TE
         let buf = enif_make_new_binary(env, data.len(), &mut term);
         std::ptr::copy_nonoverlapping(data.as_ptr(), buf, data.len());
         term
+    }
+}
+
+/// Sends `pid` the term `build` makes, nothing on `None`.
+///
+/// # Safety
+///
+/// `build` answers a term of the environment it is handed, and the caller runs
+/// where a NULL `caller_env` is allowed ("Sending from a callback" above).
+pub(crate) unsafe fn send_message_to_pid<F>(pid: &LocalPid, build: F)
+where
+    F: FnOnce(*mut ErlNifEnv) -> Option<ERL_NIF_TERM>,
+{
+    // SAFETY: enif_send never takes ownership of the environment, so only the guard frees it.
+    let msg_env = DropGuard::new(unsafe { enif_alloc_env() }, |env| unsafe {
+        enif_free_env(env)
+    });
+    if let Some(msg) = build(*msg_env) {
+        // SAFETY: forwarded from this function's own contract.
+        unsafe { enif_send(std::ptr::null_mut(), pid.as_c_arg(), *msg_env, msg) };
     }
 }
 

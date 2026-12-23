@@ -52,7 +52,8 @@ Elixir paths are relative to `lib/`, Rust paths to
   logic of `changeset_apply/3` and the write lock it takes first in
   autocommit; `XqliteCancelToken` with the RAII
   `ProgressHandlerGuard`.
-- `hook_util.rs` — term helpers, the single-slot `AtomicPtr` lifecycle
+- `hook_util.rs` — term helpers, `send_message_to_pid` (the one place that
+  sends a message to a subscriber), the single-slot `AtomicPtr` lifecycle
   (`install_hook`, and `drop_hook` after the close: the busy and
   authorizer slots never empty while the connection is open), the
   copy-on-write `HookList<T>`, `guard_ffi_callback`.
@@ -192,10 +193,12 @@ are not UTF-8; those that take text read it as bytes
 `hook_util.rs:guard_ffi_callback`, so a panic returns a fixed value instead
 of unwinding into C: `SQLITE_OK` for the WAL hook, `SQLITE_DENY` for the
 authorizer, which then denies the statement it was judging, and 0 for the
-other four. Each callback sends with `enif_send` on a fresh `msg_env`,
-frees it unconditionally, and rebuilds atoms there. `log_hook.rs` is
-process-wide (`sqlite3_config`), so no connection Mutex is held when it
-fires; its `static MASTER_LOCK` is taken by the callback as well as by
+other four. Every message, `backup_with_progress/4`'s included, goes out
+through `hook_util.rs:send_message_to_pid`: the sender builds the term,
+atoms too, in a fresh message environment, which a `DropGuard` frees on
+every way out, a panic included. `log_hook.rs` is process-wide
+(`sqlite3_config`), so no connection Mutex is held when it fires; its
+`static MASTER_LOCK` is taken by the callback as well as by
 register/unregister, or the lock-free read would race the free of the old
 subscriber vector.
 

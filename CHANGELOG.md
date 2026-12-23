@@ -56,6 +56,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `Xqlite.serialize/2` keeps its answers. No function answers anything
   different.
 
+- **One function in the Rust crate sends every message to a subscriber.**
+  Eight functions, one for each kind of message (`{:xqlite_busy, ...}`,
+  `{:xqlite_progress, ...}`, `{:xqlite_wal, ...}`, `{:xqlite_log, ...}`,
+  `{:xqlite_update, ...}`, `{:xqlite_commit}`, `{:xqlite_rollback}` and
+  `{:xqlite_backup_progress, ...}`), each allocated the memory for their
+  message and freed it on their last line, so a panic in between would have
+  leaked it. They now share one function, where a `core::mem::DropGuard`
+  frees it on every way out. Every message is the same as before, and no
+  panic is known in any of the eight.
+
 ### Fixed
 
 - **A `wal_autocheckpoint` write that fails no longer silences the

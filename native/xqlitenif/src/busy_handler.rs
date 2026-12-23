@@ -4,9 +4,7 @@ use crate::connection::XqliteConn;
 use crate::error::XqliteError;
 use crate::hook_util;
 use rusqlite::{Connection, ffi};
-use rustler::sys::{
-    enif_alloc_env, enif_free_env, enif_make_int64, enif_make_tuple_from_array, enif_send,
-};
+use rustler::sys::{enif_make_int64, enif_make_tuple_from_array};
 use rustler::types::LocalPid;
 use std::mem::DropGuard;
 use std::os::raw::{c_int, c_void};
@@ -179,18 +177,14 @@ pub(crate) fn busy_timeout_c_int(timeout_ms: u64) -> Result<c_int, XqliteError> 
 unsafe fn send_busy_to_pid(pid: &LocalPid, retries: u32, elapsed_ms: u64) {
     // SAFETY: all enif_* calls operate on a freshly allocated msg_env.
     unsafe {
-        let msg_env = enif_alloc_env();
+        hook_util::send_message_to_pid(pid, |msg_env| {
+            let tag = hook_util::make_atom(msg_env, b"xqlite_busy");
+            let retries_term = enif_make_int64(msg_env, retries as i64);
+            let elapsed_term = enif_make_int64(msg_env, elapsed_ms as i64);
 
-        let tag = hook_util::make_atom(msg_env, b"xqlite_busy");
-        let retries_term = enif_make_int64(msg_env, retries as i64);
-        let elapsed_term = enif_make_int64(msg_env, elapsed_ms as i64);
-
-        let elements = [tag, retries_term, elapsed_term];
-        let msg = enif_make_tuple_from_array(msg_env, elements.as_ptr(), 3);
-
-        let _res = enif_send(std::ptr::null_mut(), pid.as_c_arg(), msg_env, msg);
-
-        enif_free_env(msg_env);
+            let elements = [tag, retries_term, elapsed_term];
+            Some(enif_make_tuple_from_array(msg_env, elements.as_ptr(), 3))
+        });
     }
 }
 

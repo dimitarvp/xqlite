@@ -8,9 +8,7 @@
 use crate::error::XqliteError;
 use crate::hook_util::{self, HookList};
 use rusqlite::ffi;
-use rustler::sys::{
-    enif_alloc_env, enif_free_env, enif_make_int64, enif_make_tuple_from_array, enif_send,
-};
+use rustler::sys::{enif_make_int64, enif_make_tuple_from_array};
 use rustler::types::LocalPid;
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::Mutex;
@@ -83,18 +81,14 @@ unsafe fn send_log_to_pid(pid: &LocalPid, err_code: c_int, msg: &[u8]) {
     // SAFETY: every enif_* call operates on a freshly allocated msg_env and no
     // references are retained across the send (see `send_busy_to_pid`).
     unsafe {
-        let msg_env = enif_alloc_env();
+        hook_util::send_message_to_pid(pid, |msg_env| {
+            let tag = hook_util::make_atom(msg_env, b"xqlite_log");
+            let code = enif_make_int64(msg_env, i64::from(err_code));
+            let message = hook_util::make_binary(msg_env, msg);
 
-        let tag = hook_util::make_atom(msg_env, b"xqlite_log");
-        let code = enif_make_int64(msg_env, i64::from(err_code));
-        let message = hook_util::make_binary(msg_env, msg);
-
-        let elements = [tag, code, message];
-        let tuple = enif_make_tuple_from_array(msg_env, elements.as_ptr(), 3);
-
-        let _res = enif_send(std::ptr::null_mut(), pid.as_c_arg(), msg_env, tuple);
-
-        enif_free_env(msg_env);
+            let elements = [tag, code, message];
+            Some(enif_make_tuple_from_array(msg_env, elements.as_ptr(), 3))
+        });
     }
 }
 
