@@ -19,7 +19,7 @@ pub(crate) enum Job {
     /// Release what is queued on this connection, if its lock is free.
     Drain(ResourceArc<XqliteConn>),
     /// A dropped connection with its queued handles and the boxes its callbacks
-    /// read: the handles are released, the connection closed, the boxes freed.
+    /// read: the handles are released, then the tuple drops in order, connection first.
     Close(Box<(Connection, CallbackBoxes, Vec<Orphan>)>),
 }
 
@@ -69,17 +69,15 @@ impl Job {
     pub(crate) fn run(self) {
         match self {
             Job::Drain(conn) => conn.release_queued(),
-            Job::Close(close) => {
-                let (conn, boxes, orphans) = *close;
-                for orphan in orphans {
+            Job::Close(mut close) => {
+                let (conn, _boxes, orphans) = &mut *close;
+                for orphan in std::mem::take(orphans) {
                     match orphan {
                         // SAFETY: the job owns the Connection every queued handle was opened on.
                         Orphan::Child(child) => _ = unsafe { child.release(conn.handle()) },
                         Orphan::Session(session) => drop(ManuallyDrop::into_inner(session.0)),
                     }
                 }
-                drop(conn);
-                drop(boxes);
             }
         }
     }

@@ -294,12 +294,13 @@ impl DerefMut for ConnGuard<'_> {
 
 impl Drop for ConnGuard<'_> {
     fn drop(&mut self) {
+        // SAFETY: the field is taken here, once, and never read again.
+        let guard = unsafe { ManuallyDrop::take(&mut self.guard) };
         if !std::thread::panicking() {
             // SAFETY: `guard` still holds the connection Mutex.
-            unsafe { self.conn.release_orphans(self.guard.as_ref()) };
+            unsafe { self.conn.release_orphans(guard.as_ref()) };
         }
-        // SAFETY: the guard is dropped here, once, and never read again.
-        unsafe { ManuallyDrop::drop(&mut self.guard) };
+        drop(guard);
         self.conn.release_queued();
     }
 }
@@ -607,7 +608,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::session::Session;
     use std::ffi::CString;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::atomic::AtomicUsize;
 
     // A statement rusqlite does not own is the one way a test can make
@@ -653,11 +656,24 @@ mod tests {
         }
     }
 
-    // rusqlite frees a commit hook's closure inside the close, so the witness in
-    // it counts the busy flags' owners while the connection closes.
-    #[test]
-    fn the_authorizer_state_outlives_the_connection_close() {
-        let handle = XqliteConn {
+    // Deleting a session drops its table filter, and what the filter owns, in the release.
+    fn queue_panicking_release(handle: &XqliteConn, conn: &Connection) {
+        struct PanicOnDrop;
+        impl Drop for PanicOnDrop {
+            fn drop(&mut self) {
+                panic!("a release that panics");
+            }
+        }
+        let (planted, mut session) = (PanicOnDrop, Session::new(conn).expect("a session"));
+        session.table_filter(Some(move |_table: &str| size_of_val(&planted) == 0));
+        // SAFETY: the queue gives the session up only while the connection is open.
+        let session = unsafe { std::mem::transmute::<Session<'_>, Session<'static>>(session) };
+        let orphan = OrphanSession(ManuallyDrop::new(session));
+        handle.queue().push(Orphan::Session(orphan));
+    }
+
+    fn open_handle() -> XqliteConn {
+        XqliteConn {
             conn: Mutex::new(Some(Connection::open_in_memory().expect("a connection"))),
             children: Mutex::new(HashMap::new()),
             orphans: Mutex::new(Vec::new()),
@@ -671,7 +687,13 @@ mod tests {
             commit_hook: Arc::new(HookList::new()),
             rollback_hook: Arc::new(HookList::new()),
             progress_dispatch: ProgressDispatch::new(),
-        };
+        }
+    }
+
+    // rusqlite frees a commit hook's closure inside the close, so the witness in
+    // it counts the busy flags' owners while the connection closes.
+    fn close_with_a_witness(release_panics: bool) {
+        let handle = open_handle();
         let recorded = Arc::new(AtomicUsize::new(0));
         let owners = {
             let guard = handle.conn.lock().expect("an unpoisoned lock");
@@ -680,10 +702,42 @@ mod tests {
             let witness = CountOnDrop(Arc::clone(&handle.busy_flags), Arc::clone(&recorded));
             let hook = move || witness.0.asked();
             conn.commit_hook(Some(hook)).expect("a commit hook");
+            if release_panics {
+                queue_panicking_release(&handle, conn);
+            }
             Arc::strong_count(&handle.busy_flags)
         };
 
-        drop(handle);
+        let dropped = catch_unwind(AssertUnwindSafe(|| drop(handle)));
+        assert_eq!(dropped.is_err(), release_panics);
         assert_eq!(recorded.load(Ordering::SeqCst), owners);
+    }
+
+    #[test]
+    fn the_authorizer_state_outlives_the_connection_close() {
+        close_with_a_witness(false);
+        close_with_a_witness(true);
+    }
+
+    #[test]
+    fn a_panic_as_a_hold_ends_releases_the_lock() {
+        let handle = open_handle();
+        let hold = handle.lock_conn().expect("an unpoisoned lock");
+        queue_panicking_release(&handle, hold.as_ref().expect("an open connection"));
+        assert!(catch_unwind(AssertUnwindSafe(|| drop(hold))).is_err());
+        let next = handle.conn.try_lock();
+        assert!(matches!(next, Err(TryLockError::Poisoned(_))));
+    }
+
+    #[test]
+    fn a_failed_install_keeps_the_stored_deny_list() {
+        let handle = open_handle();
+        let denied = Some(HashSet::from([ActionKind::Insert]));
+        *handle.denied_actions.lock().expect("a lock") = denied.clone();
+        // SAFETY: SQLite answers SQLITE_MISUSE for a null handle and reads nothing through it.
+        let conn = unsafe { Connection::from_handle(std::ptr::null_mut()) }.expect("no error");
+        assert!(crate::authorizer::set(&conn, &handle, HashSet::new()).is_err());
+        assert!(crate::authorizer::remove(&conn, &handle).is_err());
+        assert_eq!(*handle.denied_actions.lock().expect("a lock"), denied);
     }
 }

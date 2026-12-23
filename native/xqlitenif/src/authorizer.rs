@@ -271,33 +271,33 @@ unsafe extern "C" fn authorizer_callback(
     })
 }
 
-/// Record the action kinds the caller denies and make the connection's
+/// Record the action kinds the caller denies, after making the connection's
 /// authorizer match. Callers must hold the connection Mutex.
 pub(crate) fn set(
     conn: &Connection,
     handle: &XqliteConn,
     denied: HashSet<ActionKind>,
 ) -> Result<(), XqliteError> {
-    store_denied(handle, Some(denied))?;
-    sync(conn, handle)
+    replace_denied(conn, handle, Some(denied))
 }
 
 /// Forget the caller's action kinds; the busy slot's own rules stay.
 /// Callers must hold the connection Mutex.
 pub(crate) fn remove(conn: &Connection, handle: &XqliteConn) -> Result<(), XqliteError> {
-    store_denied(handle, None)?;
-    sync(conn, handle)
+    replace_denied(conn, handle, None)
 }
 
-fn store_denied(
+fn replace_denied(
+    conn: &Connection,
     handle: &XqliteConn,
     denied: Option<HashSet<ActionKind>>,
 ) -> Result<(), XqliteError> {
-    let mut guard = handle
+    let mut stored = handle
         .denied_actions
         .lock()
         .map_err(|e| XqliteError::LockError(e.to_string()))?;
-    *guard = denied;
+    install(conn, handle, denied.clone().unwrap_or_default())?;
+    *stored = denied;
     Ok(())
 }
 

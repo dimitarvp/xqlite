@@ -26,6 +26,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is still read with `nm -u` and a `.dll` with `objdump -p`. When the tool
   itself fails, the message names the arguments it was run with.
 
+### Fixed
+
+- **A deny list SQLite did not install is no longer kept.**
+  `set_authorizer/2` and `remove_authorizer/1` stored the caller's list
+  before they installed the authorizer. Had SQLite rejected the install, the
+  call would have returned an error while the new list stayed stored, and
+  the next `deserialize/4` would have installed it. The list is now stored
+  once the install has succeeded. SQLite rejects the install only for a
+  connection handle it does not accept, and no call is known to have met
+  this.
+
+- **A panic inside the library's own cleanup leaves no connection locked and
+  no callback state freed too early.** A panic while a call released the
+  handles queued on its connection would have kept the connection's lock, so
+  every later call on it would have waited for ever; now those calls return
+  an error. A panic while a dropped connection was being closed would have
+  freed the state its busy handler reads before SQLite closed it; now the
+  connection always closes first. No panic is known in either place.
+
 ## [0.16.0] - 2026-10-21
 
 ### Added
