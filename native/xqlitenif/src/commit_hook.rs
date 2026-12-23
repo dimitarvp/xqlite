@@ -1,17 +1,16 @@
 //! Multi-subscriber dispatch for SQLite's commit hook.
 //!
-//! Master closure installed once via `Connection::commit_hook`; fans
-//! out each commit event to a `HookList<CommitSubscriber>`. The hook
-//! is observation-only — the master closure always returns `false`
+//! One raw C callback, registered at open, that only watches: it answers 0
 //! (never vetoes). Multi-subscriber composition for a policy callback
 //! has no clean rule (see `project_busy_handler_observer_split`); for
 //! commit, observation is the only sensible semantics.
 
 use crate::error::XqliteError;
 use crate::hook_util::{self, HookList};
+use rusqlite::{Connection, ffi};
 use rustler::sys::enif_make_tuple_from_array;
 use rustler::types::LocalPid;
-use std::sync::Arc;
+use std::os::raw::{c_int, c_void};
 
 #[derive(Clone)]
 pub(crate) struct CommitSubscriber {
@@ -30,20 +29,29 @@ impl CommitSubscriber {
     }
 }
 
-pub(crate) fn install_callback(
-    conn: &rusqlite::Connection,
-    list: Arc<HookList<CommitSubscriber>>,
-) -> Result<(), XqliteError> {
-    conn.commit_hook(Some(move || {
-        // SAFETY: closure-captured Arc keeps the list alive across calls.
+/// # Safety
+/// As `update_hook::update_callback`, over the commit `HookList`.
+unsafe extern "C" fn commit_callback(user_data: *mut c_void) -> c_int {
+    hook_util::guard_ffi_callback("commit_callback", 0, move || {
+        // SAFETY: see the doc comment above.
         unsafe {
+            let list = &*(user_data as *const HookList<CommitSubscriber>);
             list.for_each_snapshot(|entry| {
                 send_commit_to_pid(&entry.state.pid);
             });
         }
-        false // never veto — observation only
-    }))?;
-    Ok(())
+        0
+    })
+}
+
+/// # Safety
+/// As `update_hook::install_callback`.
+pub(crate) unsafe fn install_callback(conn: &Connection, list: &HookList<CommitSubscriber>) {
+    let user_data = list as *const HookList<CommitSubscriber> as *mut c_void;
+    // SAFETY: see the doc comment.
+    unsafe {
+        ffi::sqlite3_commit_hook(conn.handle(), Some(commit_callback), user_data);
+    }
 }
 
 /// # Safety

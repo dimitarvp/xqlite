@@ -229,12 +229,11 @@ outranks any machine-wide cargo setting, and `mix verify` reads the built
 library's symbols to check that the pin held.
 
 The SQLite callbacks xqlite installs on a connection — the authorizer and
-the update, WAL, busy and progress hooks — run inside SQLite's C code, out
-of that wrapper's reach, so each catches its own panic before it can unwind
-there: the authorizer then denies the statement it was judging, the busy
-hook stops waiting, and the others let the statement go on, and the
-connection stays usable. The commit and rollback hooks run inside rusqlite's
-callbacks, which catch theirs. None of them decodes a name as UTF-8, so a
+the update, commit, rollback, WAL, busy and progress hooks — run inside
+SQLite's C code, out of that wrapper's reach, so each catches its own panic
+before it can unwind there: the authorizer then denies the statement it was
+judging, the busy hook stops waiting, and the others let the statement go on,
+and the connection stays usable. None of them decodes a name as UTF-8, so a
 table or database whose stored name is not UTF-8 reaches them as its bytes.
 
 Two limits to that guarantee are worth naming. A panic the NIF wrapper

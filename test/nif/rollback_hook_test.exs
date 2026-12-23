@@ -1,7 +1,7 @@
 defmodule Xqlite.NIF.RollbackHookTest do
   use ExUnit.Case, async: true
 
-  import Xqlite.TestUtil, only: [connection_openers: 0, find_opener_mfa!: 1]
+  import Xqlite.TestUtil, only: [connection_openers: 0, find_opener_mfa!: 1, tmp_db_path: 1]
 
   alias XqliteNIF, as: NIF
 
@@ -243,6 +243,35 @@ defmodule Xqlite.NIF.RollbackHookTest do
         assert_receive {:xqlite_rollback}, 1_000
         assert :ok = NIF.stmt_finalize(stmt)
       end
+
+      test "close inside an open transaction rolls it back and sends nothing", %{conn: conn} do
+        {path, other} = file_with_a_table()
+        begin_write(conn, path, self())
+        assert :ok = NIF.close(conn)
+        refute_receive {:xqlite_rollback}, 100
+        assert {:ok, %{rows: []}} = Xqlite.query(other, "SELECT x FROM t")
+      end
+
+      test "a connection dropped inside an open transaction rolls it back and sends nothing",
+           context do
+        {mod, fun, args} = find_opener_mfa!(context)
+        {path, other} = file_with_a_table()
+        subscriber = self()
+
+        {:ok, holder} =
+          Agent.start(fn ->
+            {:ok, conn} = apply(mod, fun, args)
+            begin_write(conn, path, subscriber)
+          end)
+
+        :ok = Agent.stop(holder)
+
+        # The insert waits, up to its busy timeout, for the lock the drop gives up.
+        assert {:ok, %{changes: 1}} = Xqlite.execute(other, "INSERT INTO t VALUES ('other')")
+        assert {:ok, %{rows: [["other"]]}} = Xqlite.query(other, "SELECT x FROM t")
+        # SQLite calls the rollback hook only after it has given up the lock.
+        refute_receive {:xqlite_rollback}, 100
+      end
     end
   end
 
@@ -303,6 +332,24 @@ defmodule Xqlite.NIF.RollbackHookTest do
     {:ok, stmt} = NIF.stmt_prepare(conn, "INSERT INTO c (pid) VALUES (99) RETURNING id")
     {:row, _} = NIF.stmt_step(stmt)
     stmt
+  end
+
+  # `conn` is private to its opener, so what it writes for another connection to
+  # look at goes to an attached file.
+  defp file_with_a_table do
+    path = tmp_db_path("rollback_hook")
+    {:ok, other} = Xqlite.open(path, busy_timeout: 10_000)
+    on_exit(fn -> Xqlite.close(other) end)
+    {:ok, _} = Xqlite.execute(other, "CREATE TABLE t (x)")
+    {path, other}
+  end
+
+  defp begin_write(conn, path, subscriber) do
+    {:ok, _} = NIF.register_rollback_hook(conn, subscriber)
+    {:ok, _} = Xqlite.execute(conn, "ATTACH DATABASE ?1 AS file", [path])
+    :ok = NIF.begin(conn, :immediate)
+    {:ok, _} = Xqlite.execute(conn, "INSERT INTO file.t VALUES ('w')")
+    conn
   end
 
   defp spawn_collector do

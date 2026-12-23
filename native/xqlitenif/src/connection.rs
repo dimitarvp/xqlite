@@ -122,14 +122,6 @@ pub(crate) struct XqliteConn {
     // asked for none. One authorizer callback serves these and the busy slot.
     pub(crate) denied_actions: Mutex<Option<HashSet<ActionKind>>>,
 
-    // Multi-subscriber per-connection hook lists. Each holds N
-    // `HookEntry<T>`s, one per registered subscriber. A master closure
-    // (or C callback for FFI hooks) is installed exactly once at open
-    // time; subscriber-level register/unregister only modifies the
-    // HookList. `Arc<HookList>` for the rusqlite-closure hooks because
-    // the closure captures a clone — this keeps the list alive across
-    // the closure's lifetime independently of XqliteConn's drop order.
-    //
     // `wal_hook` carries the subscriber list plus the emulated
     // autocheckpoint threshold (the wal_hook C slot and SQLite's
     // built-in autocheckpoint are mutually exclusive — see WalDispatch).
@@ -137,8 +129,8 @@ pub(crate) struct XqliteConn {
     // the `wal_autocheckpoint` PRAGMA steals the slot.
     pub(crate) wal_hook: WalDispatch,
     pub(crate) update_hook: HookList<UpdateSubscriber>,
-    pub(crate) commit_hook: Arc<HookList<CommitSubscriber>>,
-    pub(crate) rollback_hook: Arc<HookList<RollbackSubscriber>>,
+    pub(crate) commit_hook: HookList<CommitSubscriber>,
+    pub(crate) rollback_hook: HookList<RollbackSubscriber>,
 
     /// Multi-subscriber dispatch on SQLite's single
     /// `sqlite3_progress_handler` slot. Owned directly (no box
@@ -307,7 +299,7 @@ impl Drop for ConnGuard<'_> {
 
 impl Drop for XqliteConn {
     /// Hands the connection to the release thread once the WAL hook, the progress
-    /// handler and the update hook, which point into this struct, are off. A
+    /// handler and the update, commit and rollback hooks into this struct are off. A
     /// poisoned slot stays where it is and closes in the field's own drop.
     fn drop(&mut self) {
         if let Ok(slot) = self.conn.get_mut()
@@ -319,6 +311,8 @@ impl Drop for XqliteConn {
                 ffi::sqlite3_wal_hook(conn.handle(), None, std::ptr::null_mut());
                 ffi::sqlite3_progress_handler(conn.handle(), 0, None, std::ptr::null_mut());
                 ffi::sqlite3_update_hook(conn.handle(), None, std::ptr::null_mut());
+                ffi::sqlite3_commit_hook(conn.handle(), None, std::ptr::null_mut());
+                ffi::sqlite3_rollback_hook(conn.handle(), None, std::ptr::null_mut());
             }
             let orphans = std::mem::take(&mut *self.queue());
             let boxes = std::mem::take(&mut self.callback_boxes);
@@ -401,8 +395,6 @@ pub(crate) fn handle_open_result(
 ) -> Result<ResourceArc<XqliteConn>, XqliteError> {
     match open_result {
         Ok(conn) => {
-            let commit_hook_list = Arc::new(HookList::new());
-            let rollback_hook_list = Arc::new(HookList::new());
             release::KEEP_LOADED.get_or_init(|| ResourceArc::new(XqliteCancelToken::new()));
 
             let handle = ResourceArc::new(XqliteConn {
@@ -416,8 +408,8 @@ pub(crate) fn handle_open_result(
                 denied_actions: Mutex::new(None),
                 wal_hook: WalDispatch::new(),
                 update_hook: HookList::new(),
-                commit_hook: Arc::clone(&commit_hook_list),
-                rollback_hook: Arc::clone(&rollback_hook_list),
+                commit_hook: HookList::new(),
+                rollback_hook: HookList::new(),
                 progress_dispatch: ProgressDispatch::new(),
             });
 
@@ -425,22 +417,13 @@ pub(crate) fn handle_open_result(
             // Each is registered exactly once for the connection's
             // lifetime; subscriber-level register/unregister never
             // touches SQLite again.
-            //
-            // SAFETY for the FFI hooks (wal, progress, update): the
-            // WalDispatch / ProgressDispatch / update HookList references are
-            // taken from inside the ResourceArc, so they live as long as
-            // `handle`, whose destructor removes all three before the conn leaves
-            // it; a poisoned slot's conn drops first by field declaration order.
             {
                 let conn_guard = handle
                     .conn
                     .lock()
                     .map_err(|e| XqliteError::LockError(e.to_string()))?;
                 if let Some(conn_ref) = conn_guard.as_ref() {
-                    // SAFETY: the conn Mutex is held here; the progress, WAL and
-                    // update references live inside the same ResourceArc as
-                    // `handle`, so they outlive any in-flight callback (see the
-                    // note above).
+                    // SAFETY: the conn Mutex is held, and each reference is a field beside it.
                     unsafe {
                         progress_dispatch::install_callback(
                             conn_ref,
@@ -448,9 +431,9 @@ pub(crate) fn handle_open_result(
                         );
                         wal_hook::install_callback(conn_ref, &handle.wal_hook);
                         update_hook::install_callback(conn_ref, &handle.update_hook);
+                        commit_hook::install_callback(conn_ref, &handle.commit_hook);
+                        rollback_hook::install_callback(conn_ref, &handle.rollback_hook);
                     }
-                    commit_hook::install_callback(conn_ref, commit_hook_list)?;
-                    rollback_hook::install_callback(conn_ref, rollback_hook_list)?;
                     busy_handler::install(conn_ref, &handle)?;
                 }
             }
@@ -684,8 +667,8 @@ mod tests {
             denied_actions: Mutex::new(None),
             wal_hook: WalDispatch::new(),
             update_hook: HookList::new(),
-            commit_hook: Arc::new(HookList::new()),
-            rollback_hook: Arc::new(HookList::new()),
+            commit_hook: HookList::new(),
+            rollback_hook: HookList::new(),
             progress_dispatch: ProgressDispatch::new(),
         }
     }

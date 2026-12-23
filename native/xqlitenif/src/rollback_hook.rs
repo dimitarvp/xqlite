@@ -1,13 +1,11 @@
 //! Multi-subscriber dispatch for SQLite's rollback hook.
-//!
-//! Master closure installed once via `Connection::rollback_hook`;
-//! fans out each rollback event to a `HookList<RollbackSubscriber>`.
 
 use crate::error::XqliteError;
 use crate::hook_util::{self, HookList};
+use rusqlite::{Connection, ffi};
 use rustler::sys::enif_make_tuple_from_array;
 use rustler::types::LocalPid;
-use std::sync::Arc;
+use std::os::raw::c_void;
 
 #[derive(Clone)]
 pub(crate) struct RollbackSubscriber {
@@ -26,19 +24,29 @@ impl RollbackSubscriber {
     }
 }
 
-pub(crate) fn install_callback(
-    conn: &rusqlite::Connection,
-    list: Arc<HookList<RollbackSubscriber>>,
-) -> Result<(), XqliteError> {
-    conn.rollback_hook(Some(move || {
-        // SAFETY: closure-captured Arc keeps the list alive across calls.
+/// # Safety
+/// As `update_hook::update_callback`, over the rollback `HookList`.
+unsafe extern "C" fn rollback_callback(user_data: *mut c_void) {
+    hook_util::guard_ffi_callback("rollback_callback", 0, move || {
+        // SAFETY: see the doc comment above.
         unsafe {
+            let list = &*(user_data as *const HookList<RollbackSubscriber>);
             list.for_each_snapshot(|entry| {
                 send_rollback_to_pid(&entry.state.pid);
             });
         }
-    }))?;
-    Ok(())
+        0
+    });
+}
+
+/// # Safety
+/// As `update_hook::install_callback`.
+pub(crate) unsafe fn install_callback(conn: &Connection, list: &HookList<RollbackSubscriber>) {
+    let user_data = list as *const HookList<RollbackSubscriber> as *mut c_void;
+    // SAFETY: see the doc comment.
+    unsafe {
+        ffi::sqlite3_rollback_hook(conn.handle(), Some(rollback_callback), user_data);
+    }
 }
 
 /// # Safety

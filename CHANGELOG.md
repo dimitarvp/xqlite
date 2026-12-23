@@ -66,6 +66,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frees it on every way out. Every message is the same as before, and no
   panic is known in any of the eight.
 
+- **The commit and rollback hooks are registered with SQLite directly.** The
+  Rust crate gave rusqlite a closure for each of the two; it now registers a C
+  function of its own with `sqlite3_commit_hook` and `sqlite3_rollback_hook`,
+  as it already did for the update hook. From 0.41 on, rusqlite keeps such a
+  closure in memory that SQLite frees at the start of a close, before it rolls
+  an open transaction back and calls the rollback hook, so closing a connection
+  inside a transaction would read freed memory. This version uses rusqlite
+  0.40, which is not affected; the change makes the newer versions safe to
+  take. Every `{:xqlite_commit}` and `{:xqlite_rollback}` message is the same
+  as before, and `Xqlite.close/1` still sends none for the transaction it rolls
+  back.
+
 ### Fixed
 
 - **A `wal_autocheckpoint` write that fails no longer silences the
