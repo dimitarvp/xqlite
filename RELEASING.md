@@ -63,6 +63,17 @@ The tag is `v` plus the exact version: `.github/workflows/release.yml`
 triggers on tags matching `v*`, and `lib/xqlite/xqlitenif.ex` builds its
 download URL from `v#{@version}`.
 
+The tag also starts `.github/workflows/macos.yml`, which runs the test
+suite on macOS every night, on every `v*` tag and by hand; `ci.yml` has no
+macOS job. The release waits for the tag's macOS run: go on to the
+checksums and the Hex publish only when it is green. GitHub can cancel a
+macOS job that waited for a runner before any step ran; rerun it with
+`gh run rerun <id> --failed` until every job has run.
+
+```bash
+gh run list --workflow=macos.yml --branch vX.Y.Z   # then gh run watch <id>
+```
+
 ## The release workflow
 
 `.github/workflows/release.yml` runs on any `v*` tag push and builds one
