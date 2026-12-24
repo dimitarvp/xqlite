@@ -6,7 +6,7 @@ defmodule Xqlite.TypeExtensionDecodeLawTest do
   The law: a stored value `decode/1` refuses with `{:error, reason}` makes
   every function that decodes rows answer `{:error, {:type_extension_refused,
   %{column: n, extension: module, reason: reason}}}`, `n` being the value's
-  one-based place in its row, whatever the row's width. A stream answers it
+  zero-based place in its row, whatever the row's width. A stream answers it
   under its `:on_error` mode, after the rows decoded before it. Any other
   callback answer is the same refusal with `reason: {:bad_return, answer}`.
   """
@@ -44,7 +44,7 @@ defmodule Xqlite.TypeExtensionDecodeLawTest do
     end
 
     test "the anchor: a value refused in the second of three columns", %{conn: conn} do
-      assert refusal(2, "refuse:b") == read(:query, conn, "SELECT 1, 'refuse:b', 3", [])
+      assert refusal(1, "refuse:b") == read(:query, conn, "SELECT 1, 'refuse:b', 3", [])
     end
 
     property "every door answers the refusal with the value's place in its row", %{conn: conn} do
@@ -53,7 +53,7 @@ defmodule Xqlite.TypeExtensionDecodeLawTest do
               door <- member_of(@doors),
               max_runs: 2000
             ) do
-        assert {:ok, value} = Enum.fetch(values, column - 1)
+        assert {:ok, value} = Enum.fetch(values, column)
         assert refusal(column, value) == read(door, conn, select_sql(length(values)), values)
       end
     end
@@ -63,7 +63,7 @@ defmodule Xqlite.TypeExtensionDecodeLawTest do
       assert [{:ok, %{"v" => "a"}}, {:ok, %{"v" => "b"}}, error] =
                conn |> Xqlite.stream(@four_rows, [], opts(:emit_error)) |> Enum.to_list()
 
-      assert refusal(1, "refuse:c") == error
+      assert refusal(0, "refuse:c") == error
     end
 
     @tag capture_log: true
@@ -76,7 +76,7 @@ defmodule Xqlite.TypeExtensionDecodeLawTest do
     test "under :raise the rows before the refused one arrive, then the raise", %{conn: conn} do
       stream = Xqlite.stream(conn, @four_rows, [], opts(:raise))
       error = assert_raise Xqlite.StreamError, fn -> Enum.each(stream, &send(self(), &1)) end
-      assert refusal(1, "refuse:c") == {:error, error.reason}
+      assert refusal(0, "refuse:c") == {:error, error.reason}
       assert_received %{"v" => "a"}
       assert_received %{"v" => "b"}
       refute_received %{"v" => _v}
@@ -88,7 +88,7 @@ defmodule Xqlite.TypeExtensionDecodeLawTest do
               {:type_extension_refused, %{position: 1, reason: {:bad_return, :neither}}}} =
                Xqlite.query(conn, "SELECT ?1", [:neither], opts())
 
-      assert {:error, {:type_extension_refused, %{column: 1, reason: {:bad_return, :neither}}}} =
+      assert {:error, {:type_extension_refused, %{column: 0, reason: {:bad_return, :neither}}}} =
                Xqlite.query(conn, "SELECT 'neither'", [], opts())
     end
 
@@ -113,11 +113,11 @@ defmodule Xqlite.TypeExtensionDecodeLawTest do
   defp row_with_refused_value do
     gen all(
           width <- integer(1..8),
-          column <- integer(1..width),
+          column <- integer(0..(width - 1)),
           others <- list_of(skipped_value(), length: width - 1),
           suffix <- binary(max_length: 8)
         ) do
-      {List.insert_at(others, column - 1, "refuse:" <> suffix), column}
+      {List.insert_at(others, column, "refuse:" <> suffix), column}
     end
   end
 

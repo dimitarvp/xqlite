@@ -55,6 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `:telemetry_disabled`, `{:non_finite, _}`, `{:too_many_digits, _}` and
   `{:json_encode_failed, _}`.
 
+- **Breaking: `:column` of `:type_extension_refused` counts from zero.** A stored
+  value that `decode/1` refuses answers
+  `{:error, {:type_extension_refused, %{column: n, extension: module, reason: reason}}}`.
+  `n` was the value's one-based place in its row and is now zero-based, as `:column`
+  is in every other reason. `:position`, the place of a refused parameter in the list
+  you passed, stays one-based.
+
 - **The bundled SQLite is 3.55.0.** It moves from 3.53.2, with rusqlite from 0.40.2
   to 0.44.0 and the rustler crate from 0.38.0 to 0.39.0. SQLite is now
   built without `SQLITE_ENABLE_MEMORY_MANAGEMENT`, so the page caches of a process's

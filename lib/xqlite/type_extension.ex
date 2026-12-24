@@ -20,8 +20,8 @@ defmodule Xqlite.TypeExtension do
     * `decode/1` — converts a SQLite value back to an Elixir term.
       Return `{:ok, elixir_term}` on success, `:skip` to pass to the next
       extension, or `{:error, reason}` for a value it claims but cannot read:
-      the call fails as above, `column: n` (its place in the row) replacing
-      `position`.
+      the call fails as above, `column: n` (its zero-based place in the row)
+      replacing `position`.
       A value no extension converts is handed back as SQLite stored it. Any
       other answer from either callback is rejected with `{:bad_return, answer}`.
 
@@ -338,7 +338,7 @@ defmodule Xqlite.TypeExtension do
   defp decode_walked_rows([], _extensions, _position, acc), do: {:ok, Enum.reverse(acc)}
 
   defp decode_walked_rows([row | rest], extensions, position, acc) when is_list(row) do
-    case decode_row(row, extensions, 1, []) do
+    case decode_row(row, extensions, 0, []) do
       {:ok, decoded} -> decode_walked_rows(rest, extensions, position + 1, [decoded | acc])
       {:error, reason} -> {:error, reason}
     end
@@ -372,7 +372,7 @@ defmodule Xqlite.TypeExtension do
   @spec decode_row_checked([term()], [module()]) :: {:ok, [term()]} | Xqlite.error()
   def decode_row_checked(row, []), do: {:ok, row}
 
-  def decode_row_checked(row, extensions), do: decode_row(row, extensions, 1, [])
+  def decode_row_checked(row, extensions), do: decode_row(row, extensions, 0, [])
 
   @doc """
   Encodes a single value through the extension chain.

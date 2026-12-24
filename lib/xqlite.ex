@@ -448,7 +448,7 @@ defmodule Xqlite do
                required(:extension) => module(),
                required(:reason) => {:bad_return, term()} | term(),
                optional(:position) => pos_integer(),
-               optional(:column) => pos_integer()
+               optional(:column) => non_neg_integer()
              }}
           | {:unexpected_value, integer()}
           | {:unknown_pragma, atom() | String.t()}
