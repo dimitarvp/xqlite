@@ -154,11 +154,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replace the functions with one argument less, and `XqliteNIF.register_progress_hook/4`
   takes an atom or `nil` where it took a string or `nil`. The
   `{:xqlite_backup_progress, map}` message had this form already; it gains `:db_name` and
-  `:tag`, as its entry under Added says. The telemetry bridge's events are the same as
-  before, apart from the two measurements the next entry renames.
+  `:tag`, as its entry under Added says. The telemetry bridge's events keep their names
+  and keys, apart from the two measurements the next entry renames; a close inside a
+  transaction now emits one more of them, as its entry under Changed says.
 
 - **Breaking: one fact has one name.** The name of a database inside a connection is
-  `db_name` everywhere, the number of pages in the WAL is `wal_pages`, and the number of
+  `db_name` in every argument, option, error tag and telemetry key and in the keys
+  listed below (`Xqlite.Schema.DatabaseInfo` keeps `:name`, the name of the database it
+  describes), the number of pages in the WAL is `wal_pages`, and the number of
   runs of SQLite's progress callback is `ticks`. Only the names change. Replace the ones
   you write:
   - the option `:schema` of `Xqlite.backup_with_progress/4` → `:db_name`
@@ -186,7 +189,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{:error, {:sqlite_failure, %{code: 7, extended_code: 7, message: _}}}` where SQLite
   used to free cached pages and go on. If you set a hard limit, set a `soft_heap_limit`
   below it, or give the connections a smaller `:cache_size`. The documentation of
-  `Xqlite.Pragma` has the details. A source build needs the same Rust as before, 1.100.
+  `Xqlite.Pragma` has the details. A source build needs Rust 1.100, as the entry on the
+  Rust version below says.
   SQLite 3.55 itself answers some calls differently:
   - The largest `mmap_size` is 64 GiB (68 719 476 736 bytes) instead of
     2 147 418 112 bytes, in `Xqlite.Pragma.put/3` and in the open options.
@@ -211,7 +215,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     index's `WHERE` uses. Before, it opened.
   - `ALTER TABLE` rejects adding, dropping or renaming a column called `rowid`,
     `_rowid_` or `oid`, and renaming a column to one of these names. It also rejects
-    renaming a column that a view uses through a `NATURAL JOIN`.
+    renaming a column that a view or a trigger uses through a `NATURAL JOIN`.
   - `ALTER TABLE … ADD CONSTRAINT … CHECK` accepts a table with a row for which the
     check is NULL, as an `INSERT` does.
   - `PRAGMA integrity_check` reports surplus rows of a partial index, and
@@ -233,10 +237,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after its prepare fails then. `EXPLAIN` sent as SQL no longer lists `Explain`
   instructions.
 
-- **A close that SQLite declines leaves the connection as it was.** Before, a
+- **A close that SQLite declines leaves the connection its hooks.** Before, a
   connection that `Xqlite.close/1` could not close stayed open without its update,
   commit and rollback hooks, its progress handler and its authorizer. It now keeps
-  all of them.
+  all of them. Its prepared statements, streams and blobs are released either way, as
+  before.
 
 - **Closing a connection inside a transaction now sends a rollback message.**
   SQLite rolls an open transaction back when its connection closes. Every
@@ -271,8 +276,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could not be recorded on its connection, and the transactions that
   `XqliteNIF.changeset_apply/3` and `XqliteNIF.strict_rebuild/6` (behind
   `Xqlite.enable_strict_table/2`) open. A `core::mem::DropGuard` now does it
-  on every way out until the code has succeeded. No function answers
-  anything different.
+  on every way out until the code has succeeded. This change alone makes no
+  function answer anything different.
 
 - **The check that the NIF library unwinds on a panic reads a stripped ELF
   library.** On a machine whose cargo profile strips release libraries
@@ -301,8 +306,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SQLite gives no image and no error code, as for an empty database it cannot
   write. The crate now calls `enif_alloc_binary` and `sqlite3_serialize`
   itself, so a value or an image that does not fit in memory stays an error,
-  and `Xqlite.serialize/2` keeps its answers. No function answers anything
-  different.
+  and this change alone makes no function answer anything different (what
+  SQLite 3.55 changed in `Xqlite.serialize/2` is in the entry on the bundled
+  SQLite).
 
 - **One function in the Rust crate sends every message to a subscriber.**
   Eight functions, one for each kind of message (`:xqlite_busy`,
