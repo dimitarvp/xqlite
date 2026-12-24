@@ -33,6 +33,7 @@ defmodule Xqlite.TypeExtension.JSON do
   @behaviour Xqlite.TypeExtension
 
   @impl true
+  @spec encode(term()) :: {:ok, String.t()} | :skip | Xqlite.error()
   def encode(value) when is_map(value) and not is_struct(value), do: encode_json(value)
   def encode(value) when is_list(value), do: encode_json(value)
   def encode(_), do: :skip

@@ -243,8 +243,14 @@ defmodule Xqlite.StrictTableTest do
 
       # Verify STRICT is enforced — TEXT into INTEGER should fail
       assert {:error,
-              {:constraint_violation, :constraint_datatype,
-               %{source_type: :text, target_type: :integer, table: "users", columns: ["age"]}}} =
+              {:constraint_violation,
+               %{
+                 kind: :constraint_datatype,
+                 source_type: :text,
+                 target_type: :integer,
+                 table: "users",
+                 columns: ["age"]
+               }}} =
                NIF.execute(conn, "INSERT INTO users VALUES (3, 'carol', 'not a number')")
     end
 
@@ -328,7 +334,7 @@ defmodule Xqlite.StrictTableTest do
       assert :ok = Xqlite.enable_strict_table(conn, "indexed")
 
       # Index should still enforce uniqueness
-      assert {:error, {:constraint_violation, :constraint_unique, _}} =
+      assert {:error, {:constraint_violation, %{kind: :constraint_unique}}} =
                NIF.execute(conn, "INSERT INTO indexed VALUES (2, 'a@b.com')")
     end
 
@@ -793,7 +799,7 @@ defmodule Xqlite.StrictTableTest do
 
       assert strict?(conn, "temp", "tidx")
 
-      assert {:error, {:constraint_violation, :constraint_unique, _}} =
+      assert {:error, {:constraint_violation, %{kind: :constraint_unique}}} =
                NIF.execute(conn, "INSERT INTO tidx VALUES (?, ?)", [2, "a@b.com"])
     end
 
@@ -942,7 +948,7 @@ defmodule Xqlite.StrictTableTest do
       assert strict?(reader, "shared")
       assert {:ok, %{rows: [[1, "a@b.com"]]}} = NIF.query(reader, "SELECT * FROM shared", [])
 
-      assert {:error, {:constraint_violation, :constraint_unique, _}} =
+      assert {:error, {:constraint_violation, %{kind: :constraint_unique}}} =
                NIF.execute(reader, "INSERT INTO shared VALUES (?, ?)", [2, "a@b.com"])
     end
   end
@@ -1134,7 +1140,7 @@ defmodule Xqlite.StrictTableTest do
 
       assert strict?(conn, "att1", "t")
 
-      assert {:error, {:constraint_violation, :constraint_unique, _}} =
+      assert {:error, {:constraint_violation, %{kind: :constraint_unique}}} =
                NIF.execute(conn, "INSERT INTO att1.t VALUES (?)", [1])
 
       assert {:ok, %{rows: plan_rows}} =
@@ -1358,7 +1364,8 @@ defmodule Xqlite.StrictTableTest do
       before = master_rows(conn, "main")
 
       assert {:error,
-              {:schema_parsing_error, "sqlite_master", {:unexpected_value, ^unparsable}}} =
+              {:schema_parsing_error,
+               %{context: "sqlite_master", unexpected_value: ^unparsable}}} =
                Xqlite.enable_strict_table(conn, "t")
 
       refute strict?(conn, "t")
@@ -2237,7 +2244,7 @@ defmodule Xqlite.StrictTableTest do
   defp refused?({:without_rowid_unsupported, "t"}, :without_rowid), do: true
   defp refused?({:rowid_shadowed, "t"}, :rowid_shadowed), do: true
   defp refused?({:table_exists, "t_xqlite_strict_rebuild"}, :table_exists), do: true
-  defp refused?({:sqlite_failure, 1, 1, _message}, :fails_inside), do: true
+  defp refused?({:sqlite_failure, %{code: 1, extended_code: 1}}, :fails_inside), do: true
   defp refused?(_reason, _kind), do: false
 
   defp refusal_statements(%{kind: :violations} = refusal) do
@@ -2342,7 +2349,7 @@ defmodule Xqlite.StrictTableTest do
   defp idle_answer?({:row, answer}), do: answer == {:ok, 1}
 
   defp idle_answer?({:orphan, answer}),
-    do: match?({:error, {:constraint_violation, :constraint_foreign_key, _}}, answer)
+    do: match?({:error, {:constraint_violation, %{kind: :constraint_foreign_key}}}, answer)
 
   defp idle_answer?({_ends, answer}), do: answer == {:error, :no_transaction}
 

@@ -32,7 +32,7 @@ defmodule Xqlite.HeapLimitsTest do
 
     assert :ok = Pragma.put(full, :soft_heap_limit, :unlimited)
     assert :ok = Pragma.put(full, :hard_heap_limit, 14_000_000)
-    assert {:error, {:sqlite_failure, 7, 7, _nomem}} = read_all(other)
+    assert {:error, {:sqlite_failure, %{code: 7, extended_code: 7}}} = read_all(other)
     assert cached_bytes(full) == cached
 
     assert :ok = Pragma.put(full, :soft_heap_limit, 12_000_000)

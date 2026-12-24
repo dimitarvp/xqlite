@@ -171,7 +171,7 @@ defmodule Xqlite.NIF.SerializeTest do
       assert {:ok, %{rows: [[1]], num_rows: 1}} =
                NIF.query(conn, "SELECT id FROM ro_t", [])
 
-      assert {:error, {:read_only_database, _, _}} =
+      assert {:error, {:read_only_database, %{}}} =
                NIF.execute(conn, "INSERT INTO ro_t (id) VALUES (?1)", [2])
     end
 
@@ -466,7 +466,7 @@ defmodule Xqlite.NIF.SerializeTest do
       assert {:ok, ^utf8} = Xqlite.serialize(conn)
       assert :ok = Xqlite.deserialize(conn, utf8)
 
-      assert {:error, {:authorization_denied, 23, _}} =
+      assert {:error, {:authorization_denied, %{code: 23}}} =
                NIF.query(conn, "PRAGMA page_count", [])
 
       assert {:ok, %{rows: [[0]]}} = NIF.query(conn, "SELECT count(*) FROM main.kept", [])
@@ -497,7 +497,10 @@ defmodule Xqlite.NIF.SerializeTest do
       assert :ok = Xqlite.deserialize(conn, image)
       assert :done = NIF.stmt_step(insert)
       assert {:ok, %{rows: [[1, "one"], [2, "two"]]}} = NIF.query(conn, "SELECT * FROM t", [])
-      assert {:error, {:authorization_denied, 23, _}} = NIF.execute(conn, "DELETE FROM t", [])
+
+      assert {:error, {:authorization_denied, %{code: 23}}} =
+               NIF.execute(conn, "DELETE FROM t", [])
+
       :ok = NIF.stmt_finalize(insert)
     end
 
@@ -553,7 +556,7 @@ defmodule Xqlite.NIF.SerializeTest do
     test "a failure inside SQLite's own copy answers its classified error", %{conn: conn} do
       {:ok, 23} = Xqlite.put_limit(conn, :sql_length, 23)
       assert {:ok, %{rows: [[_pages]]}} = NIF.query(conn, "PRAGMA main.page_count", [])
-      assert {:error, {:too_big, 18, _}} = Xqlite.serialize(conn)
+      assert {:error, {:too_big, %{code: 18}}} = Xqlite.serialize(conn)
     end
 
     test "a page SQLite cannot read answers out of memory", %{conn: conn} do
@@ -566,11 +569,14 @@ defmodule Xqlite.NIF.SerializeTest do
       <<wal_header::binary-size(32), _frames::binary>> = File.read!(path <> "-wal")
       File.write!(path <> "-wal", wal_header)
 
-      assert {:error, {:sqlite_failure, 10, _, _}} =
+      assert {:error, {:sqlite_failure, %{code: 10}}} =
                NIF.query(conn, "SELECT v FROM torn.t", [])
 
       assert {:ok, %{rows: [[2]]}} = NIF.query(conn, "PRAGMA torn.page_count", [])
-      assert {:error, {:sqlite_failure, 7, 7, _}} = Xqlite.serialize(conn, "torn")
+
+      assert {:error, {:sqlite_failure, %{code: 7, extended_code: 7}}} =
+               Xqlite.serialize(conn, "torn")
+
       :ok = NIF.close(writer)
     end
 
@@ -616,7 +622,10 @@ defmodule Xqlite.NIF.SerializeTest do
         {:ok, ^n} = Xqlite.put_limit(conn, :sql_length, n)
         assert :ok = Xqlite.deserialize(conn, image)
         assert {:ok, ^n} = Xqlite.get_limit(conn, :sql_length)
-        assert {:error, {:sqlite_failure, 11, 11, _}} = NIF.query(conn, "SELECT a FROM t", [])
+
+        assert {:error, {:sqlite_failure, %{code: 11, extended_code: 11}}} =
+                 NIF.query(conn, "SELECT a FROM t", [])
+
         {:ok, ^default} = Xqlite.put_limit(conn, :sql_length, default)
         assert :done = NIF.stmt_step(insert)
         :ok = NIF.stmt_finalize(insert)

@@ -29,7 +29,7 @@ defmodule Xqlite.BindPartwayTest do
 
     test "the anchor: a list rejected at its last value leaves nothing to run",
          %{conn: conn, stmt: stmt} do
-      assert {:error, {:sqlite_failure, 7, 7, _nomem}} =
+      assert {:error, {:sqlite_failure, %{code: 7, extended_code: 7}}} =
                Xqlite.bind(stmt, ["S", "T", too_big()])
 
       assert {:error, {:parameters_unbound, %{expected: 3}}} = Xqlite.step(stmt)
@@ -41,7 +41,7 @@ defmodule Xqlite.BindPartwayTest do
     end
 
     test "a keyword list rejected at its first value, then a clear", %{conn: conn, stmt: stmt} do
-      assert {:error, {:sqlite_failure, 7, 7, _nomem}} =
+      assert {:error, {:sqlite_failure, %{code: 7, extended_code: 7}}} =
                Xqlite.bind(stmt, c: too_big(), a: "S", b: "T")
 
       assert {:error, {:parameters_unbound, %{expected: 3}}} = Xqlite.step(stmt)
@@ -56,7 +56,7 @@ defmodule Xqlite.BindPartwayTest do
          %{conn: conn, stmt: stmt} do
       assert :done = Xqlite.step(stmt)
 
-      assert {:error, {:sqlite_failure, 7, 7, _nomem}} =
+      assert {:error, {:sqlite_failure, %{code: 7, extended_code: 7}}} =
                Xqlite.bind(stmt, ["S", "T", too_big()])
 
       assert {:error, {:parameters_unbound, %{expected: 3}}} = Xqlite.step(stmt)

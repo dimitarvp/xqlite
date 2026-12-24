@@ -442,7 +442,7 @@ defmodule Xqlite.NIF.SessionTest do
         INSERT INTO sess_repl_c VALUES (2, 'x');
         """)
 
-      assert {:error, {:sqlite_failure, code, _ext, _msg}} =
+      assert {:error, {:sqlite_failure, %{code: code}}} =
                NIF.changeset_apply(conn2, changeset, :replace)
 
       # SQLITE_ABORT (4), never SQLITE_MISUSE (21).
@@ -479,7 +479,7 @@ defmodule Xqlite.NIF.SessionTest do
           "CREATE TABLE sess_repl_nf (id INTEGER PRIMARY KEY, val TEXT);"
         )
 
-      assert {:error, {:sqlite_failure, 4, _ext, _msg}} =
+      assert {:error, {:sqlite_failure, %{code: 4}}} =
                NIF.changeset_apply(conn2, changeset, :replace)
 
       assert {:ok, %{rows: [], num_rows: 0}} =
@@ -682,12 +682,16 @@ defmodule Xqlite.NIF.SessionTest do
 
       for _update_shipped_again <- 1..2 do
         :ok = NIF.execute_batch(conn, "INSERT OR REPLACE INTO r VALUES (2, 9);")
-        assert {:error, {:sqlite_failure, 4, 4, _}} = NIF.changeset_apply(conn, full, :abort)
+
+        assert {:error, {:sqlite_failure, %{code: 4, extended_code: 4}}} =
+                 NIF.changeset_apply(conn, full, :abort)
+
         assert :ok = NIF.changeset_apply(conn, patch, :abort)
         assert {:ok, %{rows: [[1, 5]]}} = NIF.query(conn, "SELECT * FROM r", [])
       end
 
-      assert {:error, {:sqlite_failure, 4, 4, _}} = NIF.changeset_apply(conn, patch, :abort)
+      assert {:error, {:sqlite_failure, %{code: 4, extended_code: 4}}} =
+               NIF.changeset_apply(conn, patch, :abort)
     end
 
     test "every strategy skips a table the target lacks or keys differently and answers :ok",
@@ -718,7 +722,7 @@ defmodule Xqlite.NIF.SessionTest do
         answer = NIF.changeset_apply(conn, changeset_for("sess_fk_c", children), strategy)
         assert {:ok, true} = NIF.autocommit(conn)
         {:ok, %{rows: rows}} = NIF.query(conn, "SELECT * FROM sess_fk_c ORDER BY id", [])
-        kind = with {:error, {:constraint_violation, kind, _}} <- answer, do: kind
+        kind = with {:error, {:constraint_violation, %{kind: kind}}} <- answer, do: kind
         holds = not checks or Enum.all?(parents, &(&1 in present))
         expected = if holds, do: {:ok, children}, else: {:constraint_foreign_key, []}
         assert {kind, rows} == expected
@@ -728,18 +732,18 @@ defmodule Xqlite.NIF.SessionTest do
     test "no strategy commits a broken key, a caller's pending one included", %{conn: conn} do
       :ok = fk_target(conn, "DEFERRABLE INITIALLY DEFERRED", [])
       answer = NIF.changeset_apply(conn, changeset_for("sess_fk_c", [[10, 1]]), :omit)
-      assert {:error, {:constraint_violation, :constraint_foreign_key, _}} = answer
+      assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} = answer
       assert {:ok, true} = NIF.autocommit(conn)
       assert {:ok, %{rows: []}} = NIF.query(conn, "SELECT * FROM sess_fk_c", [])
       :ok = NIF.execute_batch(conn, "BEGIN; INSERT INTO sess_fk_c VALUES (5, 99);")
 
       for strategy <- [:omit, :replace, :abort] do
         answer = NIF.changeset_apply(conn, changeset_for("sess_fk_u", [[1, 1]]), strategy)
-        assert {:error, {:constraint_violation, :constraint_foreign_key, _}} = answer
+        assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} = answer
       end
 
       commit = NIF.execute_batch(conn, "COMMIT;")
-      assert {:error, {:constraint_violation, :constraint_foreign_key, _}} = commit
+      assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} = commit
       :ok = NIF.execute_batch(conn, "ROLLBACK;")
     end
 
@@ -806,7 +810,7 @@ defmodule Xqlite.NIF.SessionTest do
     conns = [writable, read_only, query_only]
     for conn <- conns, do: :ok = Xqlite.set_authorizer(conn, [:transaction])
     answers = Enum.map(conns, &NIF.changeset_apply(&1, "", :omit))
-    assert [{:error, {:authorization_denied, 23, _}}, :ok, :ok] = answers
+    assert [{:error, {:authorization_denied, %{code: 23}}}, :ok, :ok] = answers
     for conn <- conns, do: :ok = NIF.close(conn)
   end
 

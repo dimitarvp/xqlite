@@ -22,7 +22,7 @@ defmodule Xqlite.StreamLifecycleLawTest do
 
   @moduletag timeout: 300_000
 
-  @overflow {:error, {:sqlite_failure, 1, 1}}
+  @overflow {:error, {:sqlite_failure, %{code: 1, extended_code: 1}}}
   @seed "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, v, w, x, n); DELETE FROM t; " <>
           "INSERT INTO t VALUES (1, 'a', 'a', 'a', 1), (2, 'b', 'b', 'b', 2), (3, 'c', 'c', 'c', 3);"
   @select %{0 => "id, abs(n), v", 1 => "id, :a, abs(n), v", 3 => "id, :a, :b, :c, abs(n), v"}
@@ -100,7 +100,10 @@ defmodule Xqlite.StreamLifecycleLawTest do
 
   defp run(:read, n, :none), do: read_rows(n, 3) ++ [:done]
   defp run(:read, n, :overflow), do: read_rows(n, 2) ++ [@overflow]
-  defp run(:read, n, :unreadable), do: read_rows(n, 2) ++ [{:error, {:utf8_error, n + 2}}]
+
+  defp run(:read, n, :unreadable),
+    do: read_rows(n, 2) ++ [{:error, {:utf8_error, %{column: n + 2}}}]
+
   defp run(_write, _n, :overflow), do: [@overflow]
   defp run(:write, _n, :none), do: [:done]
   defp run(:returning, n, :none), do: table(effect(n)) ++ [:done]
@@ -180,9 +183,8 @@ defmodule Xqlite.StreamLifecycleLawTest do
     assert table(effect) == rows
   end
 
-  defp shape({:error, {:sqlite_failure, code, extended, _message}}),
-    do: {:error, {:sqlite_failure, code, extended}}
+  defp shape({:error, {tag, %{message: _text} = details}}),
+    do: {:error, {tag, Map.delete(details, :message)}}
 
-  defp shape({:error, {:utf8_error, column, _reason}}), do: {:error, {:utf8_error, column}}
   defp shape(answer), do: answer
 end

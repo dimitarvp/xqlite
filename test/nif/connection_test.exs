@@ -193,7 +193,7 @@ defmodule Xqlite.NIF.ConnectionTest do
       assert {:ok, ro} = Xqlite.open_readonly(path)
       assert {:ok, %{num_rows: 0}} = NIF.query(ro, "SELECT * FROM t", [])
 
-      assert {:error, {:read_only_database, _, _}} =
+      assert {:error, {:read_only_database, %{}}} =
                NIF.execute(ro, "INSERT INTO t VALUES (1)", [])
 
       assert :ok = Xqlite.close(ro)
@@ -327,7 +327,7 @@ defmodule Xqlite.NIF.ConnectionTest do
 
   describe "open failure" do
     test "open/1 fails for an invalid path" do
-      assert {:error, {:cannot_open_database, @invalid_db_path, _code, _reason}} =
+      assert {:error, {:cannot_open_database, %{path: @invalid_db_path}}} =
                NIF.open(@invalid_db_path)
     end
 

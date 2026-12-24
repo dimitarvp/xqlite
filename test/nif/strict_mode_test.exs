@@ -95,7 +95,7 @@ defmodule Xqlite.NIF.StrictModeTest do
                    []
                  )
 
-        assert {:error, {:constraint_violation, :constraint_datatype, _msg}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_datatype}}} =
                  NIF.execute(conn, "INSERT INTO strict_int_col_test2 (val) VALUES (?1);", [
                    "abc"
                  ])
@@ -109,7 +109,7 @@ defmodule Xqlite.NIF.StrictModeTest do
                    []
                  )
 
-        assert {:error, {:constraint_violation, :constraint_datatype, _msg}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_datatype}}} =
                  NIF.execute(conn, "INSERT INTO strict_int_col_test3 (val) VALUES (?1);", [
                    123.45
                  ])
@@ -123,7 +123,7 @@ defmodule Xqlite.NIF.StrictModeTest do
                    []
                  )
 
-        assert {:error, {:constraint_violation, :constraint_datatype, _msg}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_datatype}}} =
                  NIF.execute(conn, "INSERT INTO strict_int_col_test4 (val) VALUES (?1);", [
                    <<1, 2, 3>>
                  ])
@@ -217,7 +217,7 @@ defmodule Xqlite.NIF.StrictModeTest do
         assert {:ok, 0} =
                  NIF.execute(conn, "CREATE TABLE strict_real_col_test3 (val REAL) STRICT;", [])
 
-        assert {:error, {:constraint_violation, :constraint_datatype, _msg}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_datatype}}} =
                  NIF.execute(conn, "INSERT INTO strict_real_col_test3 (val) VALUES (?1);", [
                    "abc"
                  ])
@@ -227,7 +227,7 @@ defmodule Xqlite.NIF.StrictModeTest do
         assert {:ok, 0} =
                  NIF.execute(conn, "CREATE TABLE strict_real_col_test4 (val REAL) STRICT;", [])
 
-        assert {:error, {:constraint_violation, :constraint_datatype, _msg}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_datatype}}} =
                  NIF.execute(conn, "INSERT INTO strict_real_col_test4 (val) VALUES (?1);", [
                    <<1, 2, 3>>
                  ])
@@ -252,8 +252,13 @@ defmodule Xqlite.NIF.StrictModeTest do
                  NIF.execute(conn, "CREATE TABLE strict_blob_col_test2 (val BLOB) STRICT;", [])
 
         assert {:error,
-                {:constraint_violation, :constraint_datatype,
-                 %{source_type: :text, target_type: :blob, columns: ["val"]}}} =
+                {:constraint_violation,
+                 %{
+                   kind: :constraint_datatype,
+                   source_type: :text,
+                   target_type: :blob,
+                   columns: ["val"]
+                 }}} =
                  NIF.execute(conn, "INSERT INTO strict_blob_col_test2 (val) VALUES (?1);", [
                    "abc"
                  ])
@@ -264,8 +269,13 @@ defmodule Xqlite.NIF.StrictModeTest do
                  NIF.execute(conn, "CREATE TABLE strict_blob_col_test3 (val BLOB) STRICT;", [])
 
         assert {:error,
-                {:constraint_violation, :constraint_datatype,
-                 %{source_type: :integer, target_type: :blob, columns: ["val"]}}} =
+                {:constraint_violation,
+                 %{
+                   kind: :constraint_datatype,
+                   source_type: :integer,
+                   target_type: :blob,
+                   columns: ["val"]
+                 }}} =
                  NIF.execute(conn, "INSERT INTO strict_blob_col_test3 (val) VALUES (?1);", [
                    123
                  ])
@@ -276,8 +286,13 @@ defmodule Xqlite.NIF.StrictModeTest do
                  NIF.execute(conn, "CREATE TABLE strict_blob_col_test4 (val BLOB) STRICT;", [])
 
         assert {:error,
-                {:constraint_violation, :constraint_datatype,
-                 %{source_type: :real, target_type: :blob, columns: ["val"]}}} =
+                {:constraint_violation,
+                 %{
+                   kind: :constraint_datatype,
+                   source_type: :real,
+                   target_type: :blob,
+                   columns: ["val"]
+                 }}} =
                  NIF.execute(conn, "INSERT INTO strict_blob_col_test4 (val) VALUES (?1);", [
                    123.45
                  ])
@@ -407,7 +422,7 @@ defmodule Xqlite.NIF.StrictModeTest do
         assert {:ok, 1} =
                  NIF.execute(conn, "INSERT INTO wr_strict_int_pk (id) VALUES (?1);", [100])
 
-        assert {:error, {:constraint_violation, :constraint_datatype, _msg}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_datatype}}} =
                  NIF.execute(conn, "INSERT INTO wr_strict_int_pk (id) VALUES (?1);", [
                    "not_an_int"
                  ])
@@ -449,7 +464,7 @@ defmodule Xqlite.NIF.StrictModeTest do
                    blob_pk
                  ])
 
-        assert {:error, {:constraint_violation, :constraint_datatype, _msg}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_datatype}}} =
                  NIF.execute(conn, "INSERT INTO wr_strict_blob_pk (key) VALUES (?1);", [
                    "not_a_blob"
                  ])
@@ -481,7 +496,7 @@ defmodule Xqlite.NIF.StrictModeTest do
                    ]
                  )
 
-        assert {:error, {:constraint_violation, :constraint_datatype, _msg}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_datatype}}} =
                  NIF.execute(
                    conn,
                    "INSERT INTO wr_strict_compound_pk (part1, part2) VALUES (?1, ?2);",
@@ -534,8 +549,9 @@ defmodule Xqlite.NIF.StrictModeTest do
                  NIF.query(conn, "SELECT a, b FROM gc_strict_int WHERE a = 5;", [])
 
         assert {:error,
-                {:constraint_violation, :constraint_datatype,
+                {:constraint_violation,
                  %{
+                   kind: :constraint_datatype,
                    source_type: :text,
                    target_type: :integer,
                    table: "gc_strict_int",
@@ -616,7 +632,7 @@ defmodule Xqlite.NIF.StrictModeTest do
             "HELLO"
           ])
 
-        assert {:error, {:constraint_violation, :constraint_datatype, _msg}} = insert_result
+        assert {:error, {:constraint_violation, %{kind: :constraint_datatype}}} = insert_result
       end
 
       test "VIRTUAL generated column: computes correctly (type check less direct)", %{
@@ -708,7 +724,8 @@ defmodule Xqlite.NIF.StrictModeTest do
         before = rebuild_state(conn)
 
         assert {:error,
-                {:constraint_violation, :constraint_datatype, %{table: "n", columns: ["a"]}}} =
+                {:constraint_violation,
+                 %{kind: :constraint_datatype, table: "n", columns: ["a"]}}} =
                  NIF.strict_rebuild(conn, statements, "aux", "n", aux_version(conn), [])
 
         assert rebuild_state(conn) == before

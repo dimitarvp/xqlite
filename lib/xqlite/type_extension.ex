@@ -261,7 +261,7 @@ defmodule Xqlite.TypeExtension do
   defp encode_positional([value | rest], extensions, position, acc) do
     case encode_value(value, extensions) do
       {:ok, encoded} -> encode_positional(rest, extensions, position + 1, [encoded | acc])
-      {:error, details} -> refusal(details, %{position: position})
+      {:error, reason} -> refusal(reason, %{position: position})
     end
   end
 
@@ -273,7 +273,7 @@ defmodule Xqlite.TypeExtension do
   defp encode_keyword([{key, value} | rest], extensions, position, acc) do
     case encode_value(value, extensions) do
       {:ok, encoded} -> encode_keyword(rest, extensions, position + 1, [{key, encoded} | acc])
-      {:error, details} -> refusal(details, %{position: position})
+      {:error, reason} -> refusal(reason, %{position: position})
     end
   end
 
@@ -284,7 +284,7 @@ defmodule Xqlite.TypeExtension do
   defp encode_keyword(tail, _extensions, _position, _acc),
     do: {:error, {:expected_keyword_list, improper_tail(tail)}}
 
-  defp refusal(details, place),
+  defp refusal({:type_extension_refused, details}, place),
     do: {:error, {:type_extension_refused, Map.merge(details, place)}}
 
   @doc """
@@ -355,7 +355,7 @@ defmodule Xqlite.TypeExtension do
   defp decode_row([value | rest], extensions, column, acc) do
     case decode_value(value, extensions) do
       {:ok, decoded} -> decode_row(rest, extensions, column + 1, [decoded | acc])
-      {:error, details} -> refusal(details, %{column: column})
+      {:error, reason} -> refusal(reason, %{column: column})
     end
   end
 
@@ -390,7 +390,7 @@ defmodule Xqlite.TypeExtension do
   are the two functions that judge a list, once per call.
   """
   @spec encode_value(value :: term(), extensions :: [module()]) ::
-          {:ok, term()} | {:error, %{extension: module(), reason: term()}}
+          {:ok, term()} | Xqlite.error()
   def encode_value(value, []), do: {:ok, value}
 
   def encode_value(value, [ext | rest]) do
@@ -414,7 +414,7 @@ defmodule Xqlite.TypeExtension do
   are the two functions that judge a list, once per call.
   """
   @spec decode_value(value :: term(), extensions :: [module()]) ::
-          {:ok, term()} | {:error, %{extension: module(), reason: term()}}
+          {:ok, term()} | Xqlite.error()
   def decode_value(value, []), do: {:ok, value}
 
   def decode_value(value, [ext | rest]) do
@@ -426,5 +426,6 @@ defmodule Xqlite.TypeExtension do
     end
   end
 
-  defp chain_refusal(extension, reason), do: {:error, %{extension: extension, reason: reason}}
+  defp chain_refusal(extension, reason),
+    do: {:error, {:type_extension_refused, %{extension: extension, reason: reason}}}
 end

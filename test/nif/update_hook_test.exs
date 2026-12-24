@@ -1168,7 +1168,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
       assert {:ok, 1} = NIF.execute(conn, @insert, [])
       assert_receive {:xqlite_update, :insert, "main", "t\xE9", 1}, 1_000
       :ok = Xqlite.set_authorizer(conn, [:insert])
-      assert {:error, {:authorization_denied, _, _}} = NIF.execute(conn, @insert, [])
+      assert {:error, {:authorization_denied, %{}}} = NIF.execute(conn, @insert, [])
     end
 
     test "a write to a database attached under a Latin-1 name names it in the update and WAL messages",

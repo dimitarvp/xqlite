@@ -57,7 +57,7 @@ defmodule Xqlite.NIF.TransactionTest do
 
   defp answer_kind({:ok, _}), do: :ok
   defp answer_kind({:error, {:database_locked, %{code: 6}}}), do: :database_locked
-  defp answer_kind({:error, {:schema_changed, 17, _}}), do: :schema_changed
+  defp answer_kind({:error, {:schema_changed, %{code: 17}}}), do: :schema_changed
 
   for {type_tag, prefix, _opener_mfa_ignored_here} <- connection_openers() do
     describe "using #{prefix}" do
@@ -112,13 +112,13 @@ defmodule Xqlite.NIF.TransactionTest do
             do: assert({:error, :no_transaction} = close.(conn))
 
         sql = "BEGIN; INSERT OR ROLLBACK INTO tx_test VALUES (1, 'a'), (1, 'b')"
-        assert {:error, {:constraint_violation, _, _}} = NIF.execute_batch(conn, sql)
+        assert {:error, {:constraint_violation, %{}}} = NIF.execute_batch(conn, sql)
         assert {:error, :no_transaction} = Xqlite.commit(conn)
       end
 
       test "begin within begin fails", %{conn: conn} do
         assert :ok = NIF.begin(conn)
-        assert {:error, {:sqlite_failure, 1, 1, _}} = NIF.begin(conn)
+        assert {:error, {:sqlite_failure, %{code: 1, extended_code: 1}}} = NIF.begin(conn)
         assert :ok = NIF.rollback(conn)
       end
 
@@ -126,7 +126,10 @@ defmodule Xqlite.NIF.TransactionTest do
         {:ok, _} = NIF.register_rollback_hook(conn, self())
         ddl = "CREATE TABLE ch(p REFERENCES tx_test DEFERRABLE INITIALLY DEFERRED)"
         :ok = NIF.execute_batch(conn, ddl <> "; BEGIN; INSERT INTO ch VALUES (7)")
-        assert {:error, {:constraint_violation, :constraint_foreign_key, _}} = NIF.commit(conn)
+
+        assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} =
+                 NIF.commit(conn)
+
         {:ok, 1} = NIF.execute(conn, "INSERT INTO tx_test VALUES (7, 'p')", [])
         assert :ok = NIF.commit(conn)
         assert {:ok, %{rows: [[1]]}} = NIF.query(conn, "SELECT count(*) FROM ch", [])
@@ -338,7 +341,10 @@ defmodule Xqlite.NIF.TransactionTest do
         assert :ok = NIF.begin(conn)
         assert :ok = NIF.savepoint(conn, "sp1")
         assert :ok = NIF.release_savepoint(conn, "sp1")
-        assert {:error, {:sqlite_failure, 1, 1, _}} = NIF.rollback_to_savepoint(conn, "sp1")
+
+        assert {:error, {:sqlite_failure, %{code: 1, extended_code: 1}}} =
+                 NIF.rollback_to_savepoint(conn, "sp1")
+
         assert :ok = NIF.rollback(conn)
       end
     end

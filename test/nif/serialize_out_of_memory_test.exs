@@ -22,7 +22,7 @@ defmodule Xqlite.NIF.SerializeOutOfMemoryTest do
     for _ <- 1..3, do: assert({:ok, _image} = Xqlite.serialize(conn))
 
     assert {:ok, 1} = XqliteNIF.execute(conn, @insert, [])
-    assert {:error, {:sqlite_failure, 7, 7, _nomem}} = Xqlite.serialize(conn)
+    assert {:error, {:sqlite_failure, %{code: 7, extended_code: 7}}} = Xqlite.serialize(conn)
     assert :ok = Xqlite.close(conn)
   end
 end

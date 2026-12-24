@@ -377,7 +377,7 @@ defmodule Xqlite.TypeExtensionTest do
 
     test "a refusal stops the chain and names the extension" do
       assert TypeExtension.encode_value(Refuser.marker(), [Refuser, IntDoubler]) ==
-               {:error, %{extension: Refuser, reason: :nope}}
+               {:error, {:type_extension_refused, %{extension: Refuser, reason: :nope}}}
     end
 
     test "a value that is itself an error tuple is data, not a refusal" do

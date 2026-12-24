@@ -116,7 +116,7 @@ defmodule Xqlite.NIF.Fts5GuideTest do
             "a UNIQUE",
             "a INTEGER"
           ] do
-        assert {:error, {:sqlite_failure, 1, 1, _detail}} =
+        assert {:error, {:sqlite_failure, %{code: 1, extended_code: 1}}} =
                  NIF.execute_batch(conn, "CREATE VIRTUAL TABLE t_c USING fts5(#{column})")
       end
     end

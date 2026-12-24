@@ -213,7 +213,7 @@ defmodule Xqlite.NIF.BlobParamTest do
     test "a STRICT BLOB column accepts the wrapper and refuses the plain bytes", %{conn: conn} do
       :ok = NIF.execute_batch(conn, "CREATE TABLE strict_blob (v BLOB NOT NULL) STRICT;")
 
-      assert {:error, {:constraint_violation, :constraint_datatype, _}} =
+      assert {:error, {:constraint_violation, %{kind: :constraint_datatype}}} =
                NIF.execute(conn, "INSERT INTO strict_blob (v) VALUES (?1)", [@utf8_bytes])
 
       assert {:ok, 1} =

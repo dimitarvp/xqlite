@@ -102,7 +102,7 @@ defmodule Xqlite.NIF.StreamCancelTest do
 
       plain_result = NIF.stream_fetch(plain, 10)
 
-      assert {:error, {:utf8_error, 0, _}} = plain_result
+      assert {:error, {:utf8_error, %{column: 0}}} = plain_result
       assert plain_result == NIF.stream_fetch_cancellable(twin, 10, [])
       assert :done == NIF.stream_fetch(plain, 10)
       assert :done == NIF.stream_fetch_cancellable(twin, 10, [])

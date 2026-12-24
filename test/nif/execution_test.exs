@@ -353,14 +353,16 @@ defmodule Xqlite.NIF.ExecutionTest do
                    []
                  )
 
-        assert {:error, {:constraint_violation, :constraint_unique, details}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_unique} = details}} =
                  NIF.execute(
                    conn,
                    "INSERT INTO #{table_name} (id, name) VALUES (2, 'UniqueName');",
                    []
                  )
 
-        keys = ~w(columns constraint_name index_name message source_type table target_type)a
+        keys =
+          ~w(columns constraint_name index_name kind message source_type table target_type)a
+
         assert details |> Map.keys() |> Enum.sort() == keys
         assert is_binary(details.message)
       end
@@ -373,7 +375,7 @@ defmodule Xqlite.NIF.ExecutionTest do
 
         assert {:ok, 0} = NIF.execute(conn, create_notnull_sql, [])
 
-        assert {:error, {:constraint_violation, :constraint_not_null, _msg}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_not_null}}} =
                  NIF.execute(
                    conn,
                    "INSERT INTO #{table_name} (id, name) VALUES (1, NULL);",
@@ -387,7 +389,7 @@ defmodule Xqlite.NIF.ExecutionTest do
         assert {:ok, 0} = NIF.execute(conn, create_sql, [])
         assert {:ok, 1} = NIF.execute(conn, "INSERT INTO #{table_name} VALUES (1, 15);", [])
 
-        assert {:error, {:constraint_violation, :constraint_check, _msg}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_check}}} =
                  NIF.execute(conn, "INSERT INTO #{table_name} VALUES (2, 5);", [])
       end
 
@@ -399,8 +401,8 @@ defmodule Xqlite.NIF.ExecutionTest do
                  NIF.execute(conn, "INSERT INTO #{table_name} (rowid, a) VALUES (1, 'x');", [])
 
         assert {:error,
-                {:constraint_violation, :constraint_rowid,
-                 %{table: ^table_name, columns: ["rowid"]}}} =
+                {:constraint_violation,
+                 %{kind: :constraint_rowid, table: ^table_name, columns: ["rowid"]}}} =
                  NIF.execute(conn, "INSERT INTO #{table_name} (rowid, a) VALUES (1, 'x');", [])
       end
 
@@ -415,8 +417,9 @@ defmodule Xqlite.NIF.ExecutionTest do
                  NIF.execute(conn, "INSERT INTO #{table_name} (rowid, x) VALUES (1, 'a');", [])
 
         assert {:error,
-                {:constraint_violation, :constraint_primary_key,
+                {:constraint_violation,
                  %{
+                   kind: :constraint_primary_key,
                    table: nil,
                    columns: [],
                    index_name: nil,
@@ -438,7 +441,7 @@ defmodule Xqlite.NIF.ExecutionTest do
                    []
                  )
 
-        assert {:error, {:constraint_violation, :constraint_violation, _details}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_violation}}} =
                  NIF.execute(
                    conn,
                    "INSERT INTO #{table_name} VALUES (1, 5.0, 1.0);",
@@ -501,7 +504,7 @@ defmodule Xqlite.NIF.ExecutionTest do
         assert {:ok, 1} = NIF.execute(conn, unreadable, [])
         assert {:ok, 1} = NIF.execute_cancellable(conn, unreadable, [], [])
         assert {:ok, %Xqlite.Result{changes: 1}} = Xqlite.execute(conn, unreadable)
-        assert {:error, {:utf8_error, 0, _}} = NIF.query(conn, unreadable, [])
+        assert {:error, {:utf8_error, %{column: 0}}} = NIF.query(conn, unreadable, [])
       end
 
       test "a batch and execute run PRAGMA incremental_vacuum until no page is free",
@@ -527,7 +530,7 @@ defmodule Xqlite.NIF.ExecutionTest do
         assert {:error, {:sql_input_error, %{sql: ^rest, offset: 15}}} =
                  NIF.execute_batch(conn, batch)
 
-        assert {:error, {:sqlite_failure, 1, 1, _}} =
+        assert {:error, {:sqlite_failure, %{code: 1, extended_code: 1}}} =
                  NIF.execute_batch(conn, overflow <> " INSERT INTO t VALUES (5);")
 
         assert {:ok, %{rows: [[1], [2]]}} = NIF.query(conn, "SELECT x FROM t", [])
@@ -561,7 +564,7 @@ defmodule Xqlite.NIF.ExecutionTest do
         :ok = NIF.execute_batch(conn, "CREATE TABLE t (x); BEGIN; INSERT INTO t VALUES (0);")
         {:ok, 1000} = Xqlite.put_limit(conn, :length, 1000)
         batch = "INSERT INTO t VALUES (1); INSERT INTO t VALUES (zeroblob(1001));"
-        assert {:error, {:too_big, 18, _}} = NIF.execute_batch(conn, batch)
+        assert {:error, {:too_big, %{code: 18}}} = NIF.execute_batch(conn, batch)
         assert {{:ok, true}, {:ok, %{rows: [[0]]}}} = {NIF.autocommit(conn), count_t(conn)}
       end
 
@@ -636,9 +639,14 @@ defmodule Xqlite.NIF.ExecutionTest do
           got = [begin.(conn, mode) | if(txn?, do: [], else: [NIF.rollback(conn)])]
 
           case {txn?, w > 0 or bytes != @zeros} do
-            {true, _} -> assert [{:error, {:sqlite_failure, 1, 1, _}}] = got
-            {_, true} -> assert [{:error, :statement_mid_run}, {:error, :no_transaction}] = got
-            {_, false} -> assert [:ok, :ok] = got
+            {true, _} ->
+              assert [{:error, {:sqlite_failure, %{code: 1, extended_code: 1}}}] = got
+
+            {_, true} ->
+              assert [{:error, :statement_mid_run}, {:error, :no_transaction}] = got
+
+            {_, false} ->
+              assert [:ok, :ok] = got
           end
 
           finished = Enum.map(running, &finish_child/1)

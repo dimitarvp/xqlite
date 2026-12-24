@@ -51,10 +51,10 @@ defmodule Xqlite.StatementValueErrorTest do
     test "the anchor: the only row is unreadable", %{conn: conn} do
       stmt = seeded_statement(conn, 1, 1)
 
-      assert {:error, {:utf8_error, 0, _detail}} = Xqlite.step(stmt)
+      assert {:error, {:utf8_error, %{column: 0}}} = Xqlite.step(stmt)
       assert {:ok, %{done: true, rows: []}} = Xqlite.multi_step(stmt, 10)
       assert :ok = Xqlite.reset(stmt)
-      assert {:error, {:utf8_error, 0, _detail}} = Xqlite.step(stmt)
+      assert {:error, {:utf8_error, %{column: 0}}} = Xqlite.step(stmt)
       assert :ok = Xqlite.finalize(stmt)
     end
 
@@ -62,7 +62,7 @@ defmodule Xqlite.StatementValueErrorTest do
       stmt = seeded_statement(conn, 4, 2)
 
       assert {:ok, %{rows: [["good1"]], done: false}} = Xqlite.multi_step(stmt, 10)
-      assert {:error, {:utf8_error, 0, _detail}} = Xqlite.multi_step(stmt, 10)
+      assert {:error, {:utf8_error, %{column: 0}}} = Xqlite.multi_step(stmt, 10)
       assert {:ok, %{rows: [["good3"], ["good4"]], done: true}} = Xqlite.multi_step(stmt, 10)
       assert :ok = Xqlite.finalize(stmt)
     end
@@ -70,7 +70,7 @@ defmodule Xqlite.StatementValueErrorTest do
     test "a bad row with no row before it in the batch is reported at once", %{conn: conn} do
       stmt = seeded_statement(conn, 2, 1)
 
-      assert {:error, {:utf8_error, 0, _detail}} = Xqlite.multi_step(stmt, 10)
+      assert {:error, {:utf8_error, %{column: 0}}} = Xqlite.multi_step(stmt, 10)
       assert {:ok, %{rows: [["good2"]], done: true}} = Xqlite.multi_step(stmt, 10)
       assert :ok = Xqlite.finalize(stmt)
     end
@@ -87,7 +87,7 @@ defmodule Xqlite.StatementValueErrorTest do
     test "one row at a time reports the error between the good rows", %{conn: conn} do
       stmt = seeded_statement(conn, 2, 1)
 
-      assert {:error, {:utf8_error, 0, _detail}} = Xqlite.step(stmt)
+      assert {:error, {:utf8_error, %{column: 0}}} = Xqlite.step(stmt)
       assert {:row, ["good2"]} = Xqlite.step(stmt)
       assert :done = Xqlite.step(stmt)
       assert :ok = Xqlite.finalize(stmt)
@@ -97,7 +97,7 @@ defmodule Xqlite.StatementValueErrorTest do
       stmt = seeded_statement(conn, 4, 2)
 
       assert {:ok, %{rows: [["good1"]], done: false}} = Xqlite.multi_step(stmt, 2)
-      assert {:error, {:utf8_error, 0, _detail}} = Xqlite.step(stmt)
+      assert {:error, {:utf8_error, %{column: 0}}} = Xqlite.step(stmt)
       assert {:row, ["good3"]} = Xqlite.step(stmt)
       assert {:row, ["good4"]} = Xqlite.step(stmt)
       assert :done = Xqlite.step(stmt)
@@ -111,7 +111,7 @@ defmodule Xqlite.StatementValueErrorTest do
       assert {:ok, %{rows: [["good1"], ["good2"], ["good3"]], done: false}} =
                Xqlite.multi_step(stmt, 10)
 
-      assert {:error, {:utf8_error, 0, _detail}} = Xqlite.step(stmt)
+      assert {:error, {:utf8_error, %{column: 0}}} = Xqlite.step(stmt)
       assert :done = Xqlite.step(stmt)
       assert :ok = Xqlite.finalize(stmt)
     end
@@ -131,7 +131,7 @@ defmodule Xqlite.StatementValueErrorTest do
       assert {:ok, %{rows: [["good1"]], done: false}} =
                Xqlite.multi_step(stmt, 10, cancel_tokens: token)
 
-      assert {:error, {:utf8_error, 0, _detail}} =
+      assert {:error, {:utf8_error, %{column: 0}}} =
                Xqlite.multi_step(stmt, 10, cancel_tokens: token)
 
       assert {:ok, %{rows: [["good3"], ["good4"]], done: true}} =
@@ -144,7 +144,7 @@ defmodule Xqlite.StatementValueErrorTest do
       token = new_token()
       stmt = seeded_statement(conn, 1, 1)
 
-      assert {:error, {:utf8_error, 0, _detail}} =
+      assert {:error, {:utf8_error, %{column: 0}}} =
                Xqlite.multi_step(stmt, 10, cancel_tokens: token)
 
       assert {:ok, %{rows: [], done: true}} = Xqlite.multi_step(stmt, 10, cancel_tokens: token)
@@ -194,7 +194,7 @@ defmodule Xqlite.StatementValueErrorTest do
          %{conn: conn} do
       assert {:ok, stmt} = Xqlite.prepare(conn, overflow_sql())
 
-      assert {:error, {:sqlite_failure, _code, _extended, _message}} =
+      assert {:error, {:sqlite_failure, %{}}} =
                Xqlite.multi_step(stmt, 10)
 
       assert :ok = Xqlite.finalize(stmt)
@@ -203,15 +203,15 @@ defmodule Xqlite.StatementValueErrorTest do
     test "a failed step leaves the statement where SQLite left it", %{conn: conn} do
       assert {:ok, stmt} = Xqlite.prepare(conn, overflow_sql())
 
-      assert {:error, {:sqlite_failure, _c1, _e1, _m1}} = Xqlite.multi_step(stmt, 10)
+      assert {:error, {:sqlite_failure, %{}}} = Xqlite.multi_step(stmt, 10)
 
       # SQLite reruns a statement stepped after a failed step, so the rows
       # before the failing one come back once more and the failure follows.
       assert {:ok, %{rows: [[1, 10], [2, 20]], done: false}} = Xqlite.multi_step(stmt, 2)
-      assert {:error, {:sqlite_failure, _c2, _e2, _m2}} = Xqlite.multi_step(stmt, 10)
+      assert {:error, {:sqlite_failure, %{}}} = Xqlite.multi_step(stmt, 10)
 
       assert :ok = Xqlite.reset(stmt)
-      assert {:error, {:sqlite_failure, _c3, _e3, _m3}} = Xqlite.multi_step(stmt, 10)
+      assert {:error, {:sqlite_failure, %{}}} = Xqlite.multi_step(stmt, 10)
       assert :ok = Xqlite.finalize(stmt)
     end
 
@@ -220,23 +220,23 @@ defmodule Xqlite.StatementValueErrorTest do
 
       assert {:row, [1, 10]} = Xqlite.step(stmt)
       assert {:row, [2, 20]} = Xqlite.step(stmt)
-      assert {:error, {:sqlite_failure, _c1, _e1, _m1}} = Xqlite.step(stmt)
+      assert {:error, {:sqlite_failure, %{}}} = Xqlite.step(stmt)
       assert {:row, [1, 10]} = Xqlite.step(stmt)
       assert {:row, [2, 20]} = Xqlite.step(stmt)
-      assert {:error, {:sqlite_failure, _c2, _e2, _m2}} = Xqlite.step(stmt)
+      assert {:error, {:sqlite_failure, %{}}} = Xqlite.step(stmt)
       assert :ok = Xqlite.finalize(stmt)
     end
 
     test "the cancellable door answers a failed step like its plain twin", %{conn: conn} do
       assert {:ok, stmt} = Xqlite.prepare(conn, overflow_sql())
 
-      assert {:error, {:sqlite_failure, _c1, _e1, _m1}} =
+      assert {:error, {:sqlite_failure, %{}}} =
                Xqlite.multi_step(stmt, 10, cancel_tokens: new_token())
 
       assert {:ok, %{rows: [[1, 10], [2, 20]], done: false}} =
                Xqlite.multi_step(stmt, 2, cancel_tokens: new_token())
 
-      assert {:error, {:sqlite_failure, _c2, _e2, _m2}} =
+      assert {:error, {:sqlite_failure, %{}}} =
                Xqlite.multi_step(stmt, 10, cancel_tokens: new_token())
 
       assert :ok = Xqlite.finalize(stmt)
@@ -248,16 +248,16 @@ defmodule Xqlite.StatementValueErrorTest do
       assert {:ok, stmt} = Xqlite.prepare(conn, abort_sql())
 
       for _attempt <- 1..3 do
-        assert {:error, {:constraint_violation, :constraint_trigger, _details}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_trigger}}} =
                  Xqlite.step(stmt)
       end
 
-      assert {:error, {:constraint_violation, :constraint_trigger, _details}} =
+      assert {:error, {:constraint_violation, %{kind: :constraint_trigger}}} =
                Xqlite.multi_step(stmt, 10)
 
       assert :ok = Xqlite.reset(stmt)
 
-      assert {:error, {:constraint_violation, :constraint_trigger, _details}} =
+      assert {:error, {:constraint_violation, %{kind: :constraint_trigger}}} =
                Xqlite.multi_step(stmt, 10)
 
       assert :ok = Xqlite.finalize(stmt)
@@ -268,7 +268,7 @@ defmodule Xqlite.StatementValueErrorTest do
       assert [
                {:ok, %{"id" => 1}},
                {:ok, %{"id" => 2}},
-               {:error, {:sqlite_failure, _code, _extended, _message}}
+               {:error, {:sqlite_failure, %{}}}
              ] =
                conn
                |> Xqlite.stream(overflow_sql(), [], on_error: :emit_error)
@@ -346,7 +346,7 @@ defmodule Xqlite.StatementValueErrorTest do
   defp shape({:ok, %{rows: rows, done: done}}), do: {:rows, rows, done}
   defp shape({:row, values}), do: {:row, values}
   defp shape(:done), do: :done
-  defp shape({:error, {:utf8_error, column, _detail}}), do: {:value_error, column}
+  defp shape({:error, {:utf8_error, %{column: column}}}), do: {:value_error, column}
   defp shape(other), do: {:unexpected, other}
 
   defp exhausted?({:rows, _rows, true}), do: true

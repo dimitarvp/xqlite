@@ -196,6 +196,16 @@ fn tagged_map<'a>(env: Env<'a>, tag: Atom, map: rustler::NifResult<Term<'a>>) ->
     }
 }
 
+fn code_and_message<'a>(
+    env: Env<'a>,
+    code: &i32,
+    message: &str,
+) -> rustler::NifResult<Term<'a>> {
+    map_new(env)
+        .map_put(atoms::code(), code)
+        .and_then(|map| map.map_put(atoms::message(), message))
+}
+
 /// The map carries `position` only where the value came out of a list; a
 /// PRAGMA value is judged on its own and answers an empty map.
 fn encode_integer_out_of_range(env: Env<'_>, position: Option<usize>) -> Term<'_> {
@@ -935,7 +945,10 @@ impl Encoder for XqliteError {
                 (atoms::cannot_execute(), reason).encode(env)
             }
             XqliteError::CannotExecutePragma { pragma, reason } => {
-                (atoms::cannot_execute_pragma(), pragma, reason).encode(env)
+                let map = map_new(env)
+                    .map_put(atoms::pragma(), pragma)
+                    .and_then(|map| map.map_put(atoms::message(), reason));
+                tagged_map(env, atoms::cannot_execute_pragma(), map)
             }
             XqliteError::DatabaseBusy {
                 code,
@@ -963,9 +976,7 @@ impl Encoder for XqliteError {
                 tagged_map(env, atoms::database_busy(), map)
             }
             XqliteError::DatabaseLocked { code, message } => {
-                let map = map_new(env)
-                    .map_put(atoms::code(), code)
-                    .and_then(|map| map.map_put(atoms::message(), message.as_str()));
+                let map = code_and_message(env, code, message);
                 tagged_map(env, atoms::database_locked(), map)
             }
             XqliteError::OperationCancelled => atoms::operation_cancelled().encode(env),
@@ -1015,24 +1026,40 @@ impl Encoder for XqliteError {
             XqliteError::SchemaChanged {
                 extended_code,
                 message,
-            } => (atoms::schema_changed(), extended_code, message).encode(env),
+            } => {
+                let map = code_and_message(env, extended_code, message);
+                tagged_map(env, atoms::schema_changed(), map)
+            }
             XqliteError::ReadOnlyDatabase {
                 extended_code,
                 message,
-            } => (atoms::read_only_database(), extended_code, message).encode(env),
+            } => {
+                let map = code_and_message(env, extended_code, message);
+                tagged_map(env, atoms::read_only_database(), map)
+            }
             XqliteError::TooBig {
                 extended_code,
                 message,
-            } => (atoms::too_big(), extended_code, message).encode(env),
+            } => {
+                let map = code_and_message(env, extended_code, message);
+                tagged_map(env, atoms::too_big(), map)
+            }
             XqliteError::AuthorizationDenied {
                 extended_code,
                 message,
-            } => (atoms::authorization_denied(), extended_code, message).encode(env),
+            } => {
+                let map = code_and_message(env, extended_code, message);
+                tagged_map(env, atoms::authorization_denied(), map)
+            }
             XqliteError::CannotOpenDatabase {
                 path,
                 code,
                 message,
-            } => (atoms::cannot_open_database(), path, code, message).encode(env),
+            } => {
+                let map = code_and_message(env, code, message)
+                    .and_then(|map| map.map_put(atoms::path(), path));
+                tagged_map(env, atoms::cannot_open_database(), map)
+            }
             XqliteError::CannotConvertAtomToString(reason) => {
                 (atoms::cannot_convert_atom_to_string(), reason).encode(env)
             }
@@ -1247,23 +1274,35 @@ impl Encoder for XqliteError {
                 index,
                 name,
                 sqlite_type,
-            } => (atoms::invalid_column_type(), index, name, *sqlite_type).encode(env),
+            } => {
+                let map = map_new(env)
+                    .map_put(atoms::column(), index)
+                    .and_then(|map| map.map_put(atoms::name(), name))
+                    .and_then(|map| map.map_put(atoms::sqlite_type(), *sqlite_type));
+                tagged_map(env, atoms::invalid_column_type(), map)
+            }
             XqliteError::Utf8Error { column, reason } => {
-                (atoms::utf8_error(), column, reason).encode(env)
+                let map = map_new(env)
+                    .map_put(atoms::column(), column)
+                    .and_then(|map| map.map_put(atoms::message(), reason));
+                tagged_map(env, atoms::utf8_error(), map)
             }
             XqliteError::FromSqlConversionFailure {
                 index,
                 sqlite_type,
                 reason,
-            } => (
-                atoms::from_sql_conversion_failure(),
-                index,
-                *sqlite_type,
-                reason,
-            )
-                .encode(env),
+            } => {
+                let map = map_new(env)
+                    .map_put(atoms::column(), index)
+                    .and_then(|map| map.map_put(atoms::sqlite_type(), *sqlite_type))
+                    .and_then(|map| map.map_put(atoms::message(), reason));
+                tagged_map(env, atoms::from_sql_conversion_failure(), map)
+            }
             XqliteError::IntegralValueOutOfRange { index, value } => {
-                (atoms::integral_value_out_of_range(), index, value).encode(env)
+                let map = map_new(env)
+                    .map_put(atoms::column(), index)
+                    .and_then(|map| map.map_put(atoms::value(), value));
+                tagged_map(env, atoms::integral_value_out_of_range(), map)
             }
             XqliteError::SqlInputError {
                 code,
@@ -1293,8 +1332,9 @@ impl Encoder for XqliteError {
             } => {
                 let columns_list: Vec<&str> =
                     details.columns.iter().map(String::as_str).collect();
-                let map_result = map_new(env)
-                    .map_put(atoms::message(), message.as_str())
+                let map = map_new(env)
+                    .map_put(atoms::kind(), *kind)
+                    .and_then(|m| m.map_put(atoms::message(), message.as_str()))
                     .and_then(|m| {
                         m.map_put(atoms::table(), option_to_term(env, &details.table))
                     })
@@ -1323,28 +1363,28 @@ impl Encoder for XqliteError {
                             storage_class_to_term(env, &details.target_type),
                         )
                     });
-                match map_result {
-                    Ok(map) => (atoms::constraint_violation(), *kind, map).encode(env),
-                    Err(_) => {
-                        let err = XqliteError::InternalEncodingError {
-                            context: "Failed map create for ConstraintViolation".to_string(),
-                        };
-                        err.encode(env)
-                    }
-                }
+                tagged_map(env, atoms::constraint_violation(), map)
             }
             XqliteError::SchemaParsingError {
                 context,
                 unexpected_value,
             } => {
-                let detail_term = (atoms::unexpected_value(), unexpected_value).encode(env);
-                (atoms::schema_parsing_error(), context, detail_term).encode(env)
+                let map = map_new(env)
+                    .map_put(atoms::context(), context)
+                    .and_then(|map| map.map_put(atoms::unexpected_value(), unexpected_value));
+                tagged_map(env, atoms::schema_parsing_error(), map)
             }
             XqliteError::SqliteFailure {
                 code,
                 extended_code,
                 message,
-            } => (atoms::sqlite_failure(), code, extended_code, message).encode(env),
+            } => {
+                let map = map_new(env)
+                    .map_put(atoms::code(), code)
+                    .and_then(|map| map.map_put(atoms::extended_code(), extended_code))
+                    .and_then(|map| map.map_put(atoms::message(), message));
+                tagged_map(env, atoms::sqlite_failure(), map)
+            }
         }
     }
 }

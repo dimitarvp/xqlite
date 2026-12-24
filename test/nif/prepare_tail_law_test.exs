@@ -134,8 +134,6 @@ defmodule Xqlite.NIF.PrepareTailLawTest do
 
   defp tag(reason) when is_atom(reason), do: reason
   defp tag({name, _}), do: name
-  defp tag({name, _, _}), do: name
-  defp tag({name, _, _, _}), do: name
 
   defp prepare_class(conn, sql) do
     case NIF.stmt_prepare(conn, sql) do
@@ -292,7 +290,7 @@ defmodule Xqlite.NIF.PrepareTailLawTest do
         {:ok, reader} = Xqlite.open_in_memory_readonly(uri)
         assert_rejected_unchanged(f, reader, sql)
         insert = NIF.execute(reader, "INSERT INTO t VALUES (1)", [])
-        assert {:error, {:read_only_database, _, _}} = insert
+        assert {:error, {:read_only_database, %{}}} = insert
         assert :ok = NIF.close(reader)
         assert :ok = NIF.close(writer)
       end
@@ -325,7 +323,7 @@ defmodule Xqlite.NIF.PrepareTailLawTest do
       off = "SELECT 1; PRAGMA defer_foreign_keys = OFF"
       assert {:error, :multiple_statements} = NIF.query(conn, off, [])
       commit = NIF.execute(conn, "COMMIT", [])
-      assert {:error, {:constraint_violation, :constraint_foreign_key, _}} = commit
+      assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} = commit
     end
 
     test "a rejected temp_store write keeps the TEMP tables", %{conn: conn} do

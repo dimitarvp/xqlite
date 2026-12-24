@@ -290,7 +290,8 @@ defmodule Xqlite.NIF.StatementTest do
       assert {:error, {:sql_input_error, %{code: 1, sql: "SELCT 1", offset: 0}}} =
                Xqlite.prepare(conn, "SELCT 1")
 
-      assert {:error, {:sqlite_failure, 1, 1, _}} = Xqlite.prepare(conn, "SELECT 1 +")
+      assert {:error, {:sqlite_failure, %{code: 1, extended_code: 1}}} =
+               Xqlite.prepare(conn, "SELECT 1 +")
     end
 
     test "prepare and query/3 classify rejected SQL identically", %{conn: conn} do
@@ -383,7 +384,7 @@ defmodule Xqlite.NIF.StatementTest do
       assert :ok = Xqlite.reset(stmt)
 
       assert :ok = Xqlite.bind(stmt, [String.duplicate("x", 28)])
-      assert {:error, {:too_big, 18, message}} = Xqlite.step(stmt)
+      assert {:error, {:too_big, %{code: 18, message: message}}} = Xqlite.step(stmt)
       assert is_binary(message)
       assert :ok = Xqlite.finalize(stmt)
     end
@@ -438,7 +439,7 @@ defmodule Xqlite.NIF.StatementTest do
             NIF.stream_open(conn, sql, []),
             NIF.explain_analyze(conn, sql)
           ] do
-        assert {:error, {:too_big, 18, _message}} = answer
+        assert {:error, {:too_big, %{code: 18}}} = answer
       end
     end
 
@@ -537,7 +538,7 @@ defmodule Xqlite.NIF.StatementTest do
       {:ok, stmt} = Xqlite.prepare(conn, @doomed)
       assert {:row, [_]} = Xqlite.step(stmt)
 
-      assert {:error, {:constraint_violation, :constraint_foreign_key, _}} =
+      assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} =
                Xqlite.finalize(stmt)
 
       assert :ok = Xqlite.finalize(stmt)
@@ -547,22 +548,28 @@ defmodule Xqlite.NIF.StatementTest do
     test "reset answers the failed commit and the statement runs again", %{conn: conn} do
       {:ok, stmt} = Xqlite.prepare(conn, @doomed)
       assert {:row, [_]} = Xqlite.step(stmt)
-      assert {:error, {:constraint_violation, :constraint_foreign_key, _}} = Xqlite.reset(stmt)
+
+      assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} =
+               Xqlite.reset(stmt)
+
       assert {:row, [_]} = Xqlite.step(stmt)
 
-      assert {:error, {:constraint_violation, :constraint_foreign_key, _}} =
+      assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} =
                Xqlite.finalize(stmt)
     end
 
     test "a release after a failed step or after the end answers :ok", %{conn: conn} do
       {:ok, dup} = Xqlite.prepare(conn, "INSERT INTO p (id) VALUES (1) RETURNING id")
-      assert {:error, {:constraint_violation, :constraint_primary_key, _}} = Xqlite.step(dup)
+
+      assert {:error, {:constraint_violation, %{kind: :constraint_primary_key}}} =
+               Xqlite.step(dup)
+
       assert :ok = Xqlite.reset(dup)
       assert :ok = Xqlite.finalize(dup)
       {:ok, orphan} = Xqlite.prepare(conn, "INSERT INTO c (pid) VALUES (99) RETURNING id")
       assert {:row, [_]} = Xqlite.step(orphan)
 
-      assert {:error, {:constraint_violation, :constraint_foreign_key, _}} =
+      assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} =
                Xqlite.step(orphan)
 
       assert :ok = Xqlite.finalize(orphan)
@@ -591,7 +598,7 @@ defmodule Xqlite.NIF.StatementTest do
         answers = release(path, conn, sql, params)
 
         failed =
-          for {:error, why} = e <- answers, !match?({:utf8_error, _, _}, why), do: class(e)
+          for {:error, why} = e <- answers, !match?({:utf8_error, %{}}, why), do: class(e)
 
         assert failed == if(oracle != :ok and stepped?(path), do: [oracle], else: [])
         assert tables(conn) == if(stepped?(path), do: tables(twin), else: seed)
@@ -744,7 +751,7 @@ defmodule Xqlite.NIF.StatementTest do
   end
 
   defp row?({:row, _}), do: true
-  defp row?({:error, {:utf8_error, _, _}}), do: true
+  defp row?({:error, {:utf8_error, %{}}}), do: true
   defp row?(_ended), do: false
 
   defp stepped?({_ending, k}), do: k > 0
@@ -756,7 +763,7 @@ defmodule Xqlite.NIF.StatementTest do
   defp returned({:delete, id}), do: if(id < 3, do: 1, else: 0)
 
   defp class({:ok, _}), do: :ok
-  defp class({:error, {:constraint_violation, kind, _}}), do: kind
+  defp class({:error, {:constraint_violation, %{kind: kind}}}), do: kind
   defp class({:error, why}), do: why
 
   defp tables(db) do

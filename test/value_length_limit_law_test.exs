@@ -15,7 +15,7 @@ defmodule Xqlite.ValueLengthLimitLawTest do
   A value of exactly the limit binds, and is still not the end of the story:
   SQLite checks the same limit again while it runs, against the row it builds,
   so a statement that stores a value at the limit answers
-  `{:error, {:too_big, 18, message}}` at the step. That is SQLite's own
+  `{:error, {:too_big, %{code: 18, message: message}}}` at the step. That is SQLite's own
   refusal of a row, not the library's refusal of a parameter, and the two tags
   say which is which.
   """
@@ -87,7 +87,7 @@ defmodule Xqlite.ValueLengthLimitLawTest do
       assert {:ok, stmt} = Xqlite.prepare(conn, "UPDATE len_rows SET v = ?1")
 
       assert :ok = Xqlite.bind(stmt, [String.duplicate("x", 64)])
-      assert {:error, {:too_big, 18, message}} = Xqlite.step(stmt)
+      assert {:error, {:too_big, %{code: 18, message: message}}} = Xqlite.step(stmt)
       assert is_binary(message)
       assert :ok = Xqlite.finalize(stmt)
       assert "seed" == stored(conn)
@@ -105,7 +105,7 @@ defmodule Xqlite.ValueLengthLimitLawTest do
              {true, 1, {:error, :no_transaction}}}
           ] do
         assert :ok = Xqlite.execute_batch(conn, "BEGIN; INSERT INTO len_rows (v) VALUES (0)")
-        assert {:error, {:too_big, 18, _}} = Xqlite.execute(conn, write)
+        assert {:error, {:too_big, %{code: 18}}} = Xqlite.execute(conn, write)
         assert {write, left} == {write, left_open(conn)}
       end
 

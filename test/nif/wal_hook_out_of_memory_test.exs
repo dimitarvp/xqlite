@@ -59,7 +59,7 @@ defmodule Xqlite.NIF.WalHookOutOfMemoryTest do
 
     case answer do
       {:ok, 5} -> :fits
-      {:error, {:cannot_execute_pragma, _sql, _reason}} -> :out_of_memory
+      {:error, {:cannot_execute_pragma, %{}}} -> :out_of_memory
     end
   end
 end

@@ -233,7 +233,7 @@ defmodule Xqlite.NIF.ErrorInputTest do
         # parent_id 99 doesn't exist
         sql = "INSERT INTO fk_child_insert (id, parent_id) VALUES (10, 99);"
 
-        assert {:error, {:constraint_violation, :constraint_foreign_key, _msg}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} =
                  NIF.execute(conn, sql, [])
       end
 
@@ -253,7 +253,7 @@ defmodule Xqlite.NIF.ErrorInputTest do
 
         sql = "DELETE FROM fk_parent_delete WHERE id = 1;"
 
-        assert {:error, {:constraint_violation, :constraint_foreign_key, _msg}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} =
                  NIF.execute(conn, sql, [])
       end
 
@@ -311,7 +311,7 @@ defmodule Xqlite.NIF.ErrorInputTest do
         conn: conn
       } do
         assert :ok = Xqlite.set_authorizer(conn, [:select])
-        assert {:error, {:authorization_denied, _code, _msg}} = NIF.query(conn, "SELECT 1", [])
+        assert {:error, {:authorization_denied, %{}}} = NIF.query(conn, "SELECT 1", [])
 
         check all(
                 head <- short_ascii(),

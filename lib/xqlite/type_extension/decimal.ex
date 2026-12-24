@@ -62,6 +62,7 @@ if Code.ensure_loaded?(Decimal) do
     @max_digits 6178
 
     @impl true
+    @spec encode(term()) :: {:ok, String.t()} | :skip | Xqlite.error()
     def encode(%Decimal{coef: :NaN, sign: 1}), do: {:error, {:non_finite, :nan}}
     def encode(%Decimal{coef: :NaN, sign: -1}), do: {:error, {:non_finite, :negative_nan}}
     def encode(%Decimal{coef: :inf, sign: 1}), do: {:error, {:non_finite, :infinity}}

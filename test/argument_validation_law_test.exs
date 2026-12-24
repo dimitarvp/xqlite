@@ -191,7 +191,7 @@ defmodule Xqlite.ArgumentValidationLawTest do
       assert {:ok, 100} = NIF.set_pragma(conn, "busy_timeout", 100)
       assert {:ok, 100} = NIF.get_pragma(conn, "busy_timeout")
       assert {:ok, size} = NIF.get_pragma(conn, "cache_size")
-      assert {:error, {:cannot_execute_pragma, _, _}} = NIF.set_pragma(conn, "cache_size", nil)
+      assert {:error, {:cannot_execute_pragma, %{}}} = NIF.set_pragma(conn, "cache_size", nil)
       assert {:ok, ^size} = NIF.get_pragma(conn, "cache_size")
     end
 

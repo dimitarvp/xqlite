@@ -17,7 +17,7 @@ defmodule Xqlite.Telemetry.OpenTelemetryTest do
     metadata = %{
       sql: "INSERT INTO t VALUES (1)",
       result_class: :error,
-      error_reason: {:constraint_violation, :constraint_unique, %{}}
+      error_reason: {:constraint_violation, %{kind: :constraint_unique}}
     }
 
     attrs = Otel.attributes([:xqlite, :execute, :stop], %{}, metadata)

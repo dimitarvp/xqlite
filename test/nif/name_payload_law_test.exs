@@ -45,7 +45,7 @@ defmodule Xqlite.NIF.NamePayloadLawTest do
   # does not claim: `no such view: NAME` comes from the same C format string
   # as `no such table: NAME`.
   defp sqlite_rendering(conn, name) do
-    assert {:error, {:sqlite_failure, _code, _extended, message}} =
+    assert {:error, {:sqlite_failure, %{message: message}}} =
              NIF.query(conn, "DROP VIEW " <> quoted(name), [])
 
     String.replace_prefix(message, "no such view: ", "")

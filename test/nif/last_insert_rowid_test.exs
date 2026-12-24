@@ -62,7 +62,7 @@ defmodule Xqlite.NIF.LastInsertRowidTest do
       test "a failed multi-row insert leaves the value at a row it removed", %{conn: conn} do
         {:ok, 1} = NIF.execute(conn, "INSERT INTO rowid_test (id) VALUES (55)", [])
         failed = NIF.execute(conn, "INSERT INTO rowid_test (id) VALUES (10), (11), (55)", [])
-        assert {:error, {:constraint_violation, :constraint_primary_key, _}} = failed
+        assert {:error, {:constraint_violation, %{kind: :constraint_primary_key}}} = failed
         assert {:ok, 11} = NIF.last_insert_rowid(conn)
         assert {:ok, %{rows: [[55]]}} = NIF.query(conn, "SELECT id FROM rowid_test", [])
       end

@@ -443,7 +443,7 @@ defmodule Xqlite.NIF.BlobTest do
       assert {:ok, 1} = NIF.execute(conn, "INSERT INTO bl_c (pid) VALUES (99)", [])
       assert :ok = NIF.blob_write(blob, 0, <<1>>)
 
-      assert {:error, {:constraint_violation, :constraint_foreign_key, _}} =
+      assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} =
                NIF.blob_close(blob)
 
       assert {:ok, %{rows: [["00000000"]]}} = NIF.query(conn, "SELECT hex(data) FROM bl_c", [])
@@ -463,18 +463,26 @@ defmodule Xqlite.NIF.BlobTest do
         calls = calls ++ [{:blob_reopen, [2]}]
         answers = for {fun, args} <- calls, do: apply(NIF, fun, [blob | args])
         assert :ok = NIF.blob_close(blob)
-        assert Enum.reject(answers, &match?({:error, {:sqlite_failure, 4, _, _}}, &1)) == []
+        assert Enum.reject(answers, &match?({:error, {:sqlite_failure, %{code: 4}}}, &1)) == []
       end
     end
 
     test "a changed row ends the handle for each later call, reopen included", %{conn: conn} do
       blob = ended_blob(conn, 4, "UPDATE bl_end SET other = 1 WHERE id = 1")
-      assert {:error, {:sqlite_failure, 4, 4, _}} = NIF.blob_write(blob, 0, "ab")
-      assert {:error, {:sqlite_failure, 4, 4, _}} = NIF.blob_write(blob, 0, "ab")
-      assert {:error, {:sqlite_failure, 4, 4, _}} = NIF.blob_size(blob)
-      assert {:error, {:sqlite_failure, 4, 4, _}} = NIF.blob_read(blob, 0, 2)
+
+      assert {:error, {:sqlite_failure, %{code: 4, extended_code: 4}}} =
+               NIF.blob_write(blob, 0, "ab")
+
+      assert {:error, {:sqlite_failure, %{code: 4, extended_code: 4}}} =
+               NIF.blob_write(blob, 0, "ab")
+
+      assert {:error, {:sqlite_failure, %{code: 4, extended_code: 4}}} = NIF.blob_size(blob)
+
+      assert {:error, {:sqlite_failure, %{code: 4, extended_code: 4}}} =
+               NIF.blob_read(blob, 0, 2)
+
       assert {:error, {:no_such_table, "nosuch"}} = NIF.query(conn, "SELECT * FROM nosuch", [])
-      assert {:error, {:sqlite_failure, 4, _, _}} = NIF.blob_reopen(blob, 2)
+      assert {:error, {:sqlite_failure, %{code: 4}}} = NIF.blob_reopen(blob, 2)
       assert :ok = NIF.blob_close(blob)
     end
 
@@ -505,8 +513,11 @@ defmodule Xqlite.NIF.BlobTest do
     {:ok, blob} = NIF.blob_open(conn, "main", "bl_end", "data", 1, false)
 
     case ender do
-      {:reopen, row} -> {:error, {:sqlite_failure, 1, 1, _}} = NIF.blob_reopen(blob, row)
-      sql -> {:ok, _} = NIF.execute(conn, sql, [])
+      {:reopen, row} ->
+        {:error, {:sqlite_failure, %{code: 1, extended_code: 1}}} = NIF.blob_reopen(blob, row)
+
+      sql ->
+        {:ok, _} = NIF.execute(conn, sql, [])
     end
 
     blob

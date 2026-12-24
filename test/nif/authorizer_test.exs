@@ -58,7 +58,7 @@ defmodule Xqlite.NIF.AuthorizerTest do
 
       # The SQLite extended code is surfaced; its low byte is the primary
       # SQLITE_AUTH (23).
-      assert {:error, {:authorization_denied, code, msg}} =
+      assert {:error, {:authorization_denied, %{code: code, message: msg}}} =
                NIF.execute(conn, "DELETE FROM t WHERE id = 1", [])
 
       assert is_integer(code)
@@ -74,7 +74,7 @@ defmodule Xqlite.NIF.AuthorizerTest do
       :ok = Xqlite.set_authorizer(conn, [:delete])
 
       for table <- ["t", "u", "temp.v"] do
-        assert {:error, {:authorization_denied, _, _}} =
+        assert {:error, {:authorization_denied, %{}}} =
                  NIF.execute(conn, "DELETE FROM #{table}", [])
       end
     end
@@ -82,7 +82,7 @@ defmodule Xqlite.NIF.AuthorizerTest do
     test "denying :create_table blocks CREATE TABLE; removal restores it", %{conn: conn} do
       :ok = Xqlite.set_authorizer(conn, [:create_table])
 
-      assert {:error, {:authorization_denied, _, _}} =
+      assert {:error, {:authorization_denied, %{}}} =
                NIF.execute(conn, "CREATE TABLE t2(x INTEGER)", [])
 
       :ok = Xqlite.remove_authorizer(conn)
@@ -98,16 +98,16 @@ defmodule Xqlite.NIF.AuthorizerTest do
     test "denying :pragma makes get_pragma and set_pragma fail", %{conn: conn} do
       :ok = Xqlite.set_authorizer(conn, [:pragma])
 
-      assert {:error, {:authorization_denied, _, _}} = NIF.get_pragma(conn, "user_version")
+      assert {:error, {:authorization_denied, %{}}} = NIF.get_pragma(conn, "user_version")
 
-      assert {:error, {:authorization_denied, _, _}} =
+      assert {:error, {:authorization_denied, %{}}} =
                NIF.set_pragma(conn, "user_version", 7)
     end
 
     test "a :pragma deny stops journal_mode but not wal_autocheckpoint", %{conn: conn} do
       :ok = Xqlite.set_authorizer(conn, [:pragma])
 
-      assert {:error, {:authorization_denied, _, _}} = Xqlite.Pragma.get(conn, :journal_mode)
+      assert {:error, {:authorization_denied, %{}}} = Xqlite.Pragma.get(conn, :journal_mode)
 
       # xqlite's own WAL callback owns the autocheckpoint setting and answers
       # from its own state, so this read runs no PRAGMA for SQLite to refuse.
@@ -120,7 +120,7 @@ defmodule Xqlite.NIF.AuthorizerTest do
       for action <- [&Xqlite.optimize/1, &Xqlite.shrink_memory/1] do
         assert :ok = action.(conn)
         :ok = Xqlite.set_authorizer(conn, [:pragma])
-        assert {:error, {:authorization_denied, _, _}} = action.(conn)
+        assert {:error, {:authorization_denied, %{}}} = action.(conn)
         :ok = Xqlite.remove_authorizer(conn)
       end
     end
@@ -138,7 +138,7 @@ defmodule Xqlite.NIF.AuthorizerTest do
       :ok = NIF.execute_batch(conn, @stat1 <> "PRAGMA query_only = 1")
       assert :ok = Xqlite.optimize(conn)
       :ok = NIF.execute_batch(conn, "PRAGMA query_only=0; #{@analyzable} PRAGMA query_only=1")
-      assert {:error, {:read_only_database, _, _}} = Xqlite.optimize(conn)
+      assert {:error, {:read_only_database, %{}}} = Xqlite.optimize(conn)
     end
 
     test "optimize takes the write lock only in autocommit and rolls back what it began",
@@ -155,7 +155,7 @@ defmodule Xqlite.NIF.AuthorizerTest do
       :ok = Xqlite.rollback(conn)
 
       :ok = Xqlite.set_authorizer(conn, [:analyze])
-      assert {:error, {:authorization_denied, 23, _}} = Xqlite.optimize(conn)
+      assert {:error, {:authorization_denied, %{code: 23}}} = Xqlite.optimize(conn)
       assert {:ok, true} = Xqlite.autocommit(conn)
       :ok = Xqlite.remove_authorizer(conn)
 
@@ -179,10 +179,10 @@ defmodule Xqlite.NIF.AuthorizerTest do
       assert is_binary(sql)
 
       :ok = Xqlite.set_authorizer(conn, [:read])
-      assert {:error, {:authorization_denied, _, _}} = Xqlite.get_create_sql(conn, "t")
+      assert {:error, {:authorization_denied, %{}}} = Xqlite.get_create_sql(conn, "t")
 
       :ok = Xqlite.set_authorizer(conn, [:select])
-      assert {:error, {:authorization_denied, _, _}} = Xqlite.get_create_sql(conn, "t")
+      assert {:error, {:authorization_denied, %{}}} = Xqlite.get_create_sql(conn, "t")
     end
 
     test "re-installing replaces the previous deny-list", %{conn: conn} do
@@ -191,7 +191,7 @@ defmodule Xqlite.NIF.AuthorizerTest do
 
       assert {:ok, 1} = NIF.execute(conn, "DELETE FROM t WHERE id = 1", [])
 
-      assert {:error, {:authorization_denied, _, _}} =
+      assert {:error, {:authorization_denied, %{}}} =
                NIF.execute(conn, "INSERT INTO t(id, name) VALUES (2, 'b')", [])
     end
 
@@ -222,7 +222,10 @@ defmodule Xqlite.NIF.AuthorizerTest do
 
       assert {:error, :statement_mid_run} = Xqlite.set_authorizer(conn, [])
       assert :ok = Xqlite.remove_authorizer(conn)
-      assert {:error, {:sqlite_failure, 4, 516, _message}} = NIF.stream_fetch(stream, 1)
+
+      assert {:error, {:sqlite_failure, %{code: 4, extended_code: 516}}} =
+               NIF.stream_fetch(stream, 1)
+
       assert :ok = NIF.stream_close(stream)
     end
 
@@ -246,7 +249,7 @@ defmodule Xqlite.NIF.AuthorizerTest do
         assert {:error, :statement_mid_run} = Xqlite.set_authorizer(conn, denied)
         assert {:error, :statement_mid_run} = Xqlite.remove_authorizer(conn)
 
-        assert {:error, {:authorization_denied, 23, _message}} =
+        assert {:error, {:authorization_denied, %{code: 23}}} =
                  NIF.execute(conn, "DELETE FROM t", [])
 
         assert {:ok, 1} = NIF.execute(conn, "INSERT INTO t(name) VALUES ('b')", [])
@@ -275,7 +278,7 @@ defmodule Xqlite.NIF.AuthorizerTest do
 
       :ok = Xqlite.set_authorizer(conn, [:delete])
 
-      assert {:error, {:authorization_denied, _, _}} =
+      assert {:error, {:authorization_denied, %{}}} =
                NIF.execute(conn, "DELETE FROM t WHERE id = 1", [])
 
       assert {:ok, 1} = NIF.execute(other, "DELETE FROM u WHERE id = 1", [])
@@ -292,7 +295,7 @@ defmodule Xqlite.NIF.AuthorizerTest do
          %{conn: conn} do
       :ok = Xqlite.set_authorizer(conn, [:pragma])
 
-      assert {:error, {:authorization_denied, _, _}} =
+      assert {:error, {:authorization_denied, %{}}} =
                NIF.query(conn, "PRAGMA busy_timeout = 1500", [])
     end
 
@@ -302,7 +305,7 @@ defmodule Xqlite.NIF.AuthorizerTest do
       assert {:ok, %{rows: [[1500]]}} = NIF.query(conn, "PRAGMA busy_timeout = 1500", [])
       assert {:ok, 1500} = Xqlite.get_busy_timeout(conn)
       insert = "INSERT INTO t(id, name) VALUES (2, 'b')"
-      assert {:error, {:authorization_denied, _, _}} = NIF.execute(conn, insert, [])
+      assert {:error, {:authorization_denied, %{}}} = NIF.execute(conn, insert, [])
       :ok = Xqlite.remove_authorizer(conn)
       assert {:ok, 1} = NIF.execute(conn, insert, [])
     end
@@ -312,7 +315,7 @@ defmodule Xqlite.NIF.AuthorizerTest do
            %{conn: conn} do
         :ok = NIF.execute_batch(conn, unquote(setup))
         :ok = Xqlite.set_authorizer(conn, [unquote(kind)])
-        assert {:error, {:authorization_denied, _, _}} = NIF.query(conn, unquote(sql), [])
+        assert {:error, {:authorization_denied, %{}}} = NIF.query(conn, unquote(sql), [])
         :ok = Xqlite.set_authorizer(conn, [:unknown])
         assert {:ok, _} = NIF.query(conn, unquote(sql), [])
       end
@@ -336,7 +339,7 @@ defmodule Xqlite.NIF.AuthorizerTest do
       end
 
       take_default = NIF.execute(conn, "INSERT INTO d(a) VALUES (1)", [])
-      assert {:error, {:sqlite_failure, 1, 1, _}} = take_default
+      assert {:error, {:sqlite_failure, %{code: 1, extended_code: 1}}} = take_default
       assert {:ok, 1} = NIF.execute(conn, "INSERT INTO d(a, at) VALUES (1, 2)", [])
     end
 
@@ -344,18 +347,18 @@ defmodule Xqlite.NIF.AuthorizerTest do
          %{conn: conn} do
       attach = fn -> NIF.execute(conn, "ATTACH ? AS b", [":memory:"]) end
       :ok = Xqlite.set_authorizer(conn, [:attach])
-      assert {:error, {:authorization_denied, _, _}} = attach.()
+      assert {:error, {:authorization_denied, %{}}} = attach.()
       :ok = Xqlite.set_authorizer(conn, [:unknown])
       assert {:ok, 0} = attach.()
       :ok = Xqlite.set_authorizer(conn, [:detach])
-      assert {:error, {:authorization_denied, _, _}} = NIF.execute(conn, "DETACH ?", ["b"])
+      assert {:error, {:authorization_denied, %{}}} = NIF.execute(conn, "DETACH ?", ["b"])
     end
 
     test "a deny of :attach stops a load, which replaces nothing", %{conn: conn} do
       {:ok, image} = Xqlite.serialize(conn)
       {:ok, 1} = NIF.execute(conn, "DELETE FROM t", [])
       :ok = Xqlite.set_authorizer(conn, [:attach])
-      assert {:error, {:authorization_denied, 23, _}} = Xqlite.deserialize(conn, image)
+      assert {:error, {:authorization_denied, %{code: 23}}} = Xqlite.deserialize(conn, image)
       assert {:ok, %{rows: []}} = NIF.query(conn, "SELECT * FROM t", [])
     end
   end
@@ -384,8 +387,8 @@ defmodule Xqlite.NIF.AuthorizerTest do
     :ok = Xqlite.set_authorizer(conn, [kind])
 
     case {Xqlite.optimize(conn), NIF.close(conn)} do
-      {{:error, {:authorization_denied, 23, _message}}, :ok} -> :denied
-      {{:error, {:sqlite_failure, 1, 1, _message}}, :ok} -> :code_1
+      {{:error, {:authorization_denied, %{code: 23}}}, :ok} -> :denied
+      {{:error, {:sqlite_failure, %{code: 1, extended_code: 1}}}, :ok} -> :code_1
       {other, :ok} -> other
     end
   end

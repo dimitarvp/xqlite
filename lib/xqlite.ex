@@ -155,6 +155,7 @@ defmodule Xqlite do
   @type storage_class :: :integer | :real | :text | :blob | nil
 
   @type constraint_details :: %{
+          kind: constraint_kind(),
           message: String.t(),
           table: String.t() | nil,
           columns: [String.t()],
@@ -325,8 +326,9 @@ defmodule Xqlite do
           | :statement_finalized
           | :statement_mid_run
           | :stream_consumed
+          | :telemetry_disabled
           | :transaction_in_progress
-          | {:authorization_denied, integer(), String.t()}
+          | {:authorization_denied, %{code: integer(), message: String.t()}}
           | {:blob_write_out_of_bounds,
              %{
                offset: non_neg_integer(),
@@ -335,12 +337,12 @@ defmodule Xqlite do
              }}
           | {:cannot_convert_atom_to_string, String.t()}
           | {:cannot_execute, String.t()}
-          | {:cannot_execute_pragma, String.t(), String.t()}
-          | {:cannot_open_database, String.t(), integer(), String.t()}
+          | {:cannot_execute_pragma, %{pragma: String.t(), message: String.t()}}
+          | {:cannot_open_database, %{path: String.t(), code: integer(), message: String.t()}}
           | {:cannot_restore, :read_only_connection}
           | {:column_name_not_utf8, %{column: non_neg_integer(), name: binary()}}
           | {:columns_changed, %{expected: [String.t()], live: [String.t()]}}
-          | {:constraint_violation, constraint_kind(), constraint_details()}
+          | {:constraint_violation, constraint_details()}
           | {:database_busy,
              %{
                :code => integer(),
@@ -356,10 +358,11 @@ defmodule Xqlite do
           | {:expected_keyword_list, list_refusal()}
           | {:expected_keyword_tuple, list_refusal()}
           | {:expected_list, list_refusal()}
-          | {:from_sql_conversion_failure, non_neg_integer(), atom(), String.t()}
+          | {:from_sql_conversion_failure,
+             %{column: non_neg_integer(), sqlite_type: atom(), message: String.t()}}
           | {:index_exists, String.t()}
           | {:integer_out_of_range, %{optional(:position) => pos_integer()}}
-          | {:integral_value_out_of_range, non_neg_integer(), integer()}
+          | {:integral_value_out_of_range, %{column: non_neg_integer(), value: integer()}}
           | {:internal_encoding_error, String.t()}
           | {:invalid_authorizer_action, atom()}
           | {:invalid_batch_size, %{provided: term(), minimum: 1}}
@@ -369,7 +372,8 @@ defmodule Xqlite do
           | {:invalid_checkpoint_mode, term()}
           | {:invalid_column_index, non_neg_integer()}
           | {:invalid_column_name, String.t()}
-          | {:invalid_column_type, non_neg_integer(), String.t(), atom()}
+          | {:invalid_column_type,
+             %{column: non_neg_integer(), name: String.t(), sqlite_type: atom()}}
           | {:invalid_conflict_strategy, atom()}
           | {:invalid_image,
              %{
@@ -405,37 +409,45 @@ defmodule Xqlite do
           | {:invalid_schema_name, term()}
           | {:invalid_transaction_mode, term()}
           | {:invalid_type_extensions, list_refusal()}
+          | {:json_encode_failed, %{reason: Exception.t()}}
           | {:lock_error, String.t()}
           | {:missing_parameter, %{index: pos_integer(), name: String.t() | nil}}
           | {:no_such_index, String.t() | atom() | integer()}
           | {:no_such_object, String.t()}
           | {:no_such_schema, String.t() | atom()}
           | {:no_such_table, String.t() | atom() | integer()}
+          | {:non_finite, :nan | :negative_nan | :infinity | :negative_infinity}
           | {:not_a_plain_table, %{table: String.t(), type: Xqlite.Schema.Types.object_type()}}
           | {:parameters_unbound, %{expected: non_neg_integer()}}
           | {:pragma_not_applied, %{pragma: atom(), asked: term(), in_force: term()}}
-          | {:read_only_database, integer(), String.t()}
+          | {:read_only_database, %{code: integer(), message: String.t()}}
           | {:read_only_pragma, atom()}
           | {:rowid_shadowed, String.t()}
-          | {:schema_changed, integer(), String.t()}
-          | {:schema_parsing_error, String.t(), {:unexpected_value, String.t()}}
+          | {:schema_changed, %{code: integer(), message: String.t()}}
+          | {:schema_parsing_error, %{context: String.t(), unexpected_value: String.t()}}
           | {:sql_input_error, sql_input_error()}
-          | {:sqlite_failure, integer(), integer(), String.t() | nil}
+          | {:sqlite_failure,
+             %{code: integer(), extended_code: integer(), message: String.t() | nil}}
           | {:strict_not_applied, %{table: String.t()}}
           | {:strict_violations, [map()]}
           | {:table_changed, %{table: String.t()}}
           | {:table_exists, String.t()}
           | {:to_sql_conversion_failure, String.t()}
-          | {:too_big, integer(), String.t()}
+          | {:too_big, %{code: integer(), message: String.t()}}
+          | {:too_many_digits, %{digits: pos_integer(), maximum: pos_integer()}}
           | {:too_many_named_parameters, %{count: pos_integer(), limit: pos_integer()}}
           | {:type_extension_refused,
-             %{position: pos_integer(), extension: module(), reason: term()}
-             | %{column: pos_integer(), extension: module(), reason: term()}}
+             %{
+               required(:extension) => module(),
+               required(:reason) => {:bad_return, term()} | term(),
+               optional(:position) => pos_integer(),
+               optional(:column) => pos_integer()
+             }}
           | {:unexpected_value, integer()}
           | {:unknown_pragma, atom() | String.t()}
           | {:unsupported_atom, String.t()}
           | {:unsupported_data_type, atom()}
-          | {:utf8_error, non_neg_integer(), String.t()}
+          | {:utf8_error, %{column: non_neg_integer(), message: String.t()}}
           | {:value_too_large, %{byte_size: non_neg_integer(), limit: non_neg_integer()}}
           | {:without_rowid_unsupported, String.t()}
 
@@ -1014,7 +1026,7 @@ defmodule Xqlite do
       :ok = Xqlite.enable_strict_table(conn, "users")
 
   """
-  @spec enable_strict_table(conn(), String.t()) :: :ok | {:error, term()}
+  @spec enable_strict_table(conn(), String.t()) :: :ok | error()
   def enable_strict_table(conn, table) when is_binary(table) do
     retry_busy(conn, fn ->
       with {:ok, object, columns} <- strict_target(conn, table),
@@ -1041,7 +1053,8 @@ defmodule Xqlite do
         {:ok, version}
 
       {:ok, %{rows: rows}} ->
-        {:error, {:schema_parsing_error, "schema_version", {:unexpected_value, inspect(rows)}}}
+        {:error,
+         {:schema_parsing_error, %{context: "schema_version", unexpected_value: inspect(rows)}}}
 
       {:error, _} = err ->
         err
@@ -1364,7 +1377,9 @@ defmodule Xqlite do
     do: saved_sqls(rest, schema, [{schema, sql} | acc])
 
   defp saved_sqls([row | _rest], _schema, _acc),
-    do: {:error, {:schema_parsing_error, "sqlite_master", {:unexpected_value, inspect(row)}}}
+    do:
+      {:error,
+       {:schema_parsing_error, %{context: "sqlite_master", unexpected_value: inspect(row)}}}
 
   defp plan_replays([]), do: {:ok, [], []}
 
@@ -1380,8 +1395,11 @@ defmodule Xqlite do
   # it — replays the object where it was and stores the same bytes again.
   defp qualify_object_sql(schema, sql) do
     case Regex.run(~r/^\s*CREATE\s+(?:UNIQUE\s+)?(?:INDEX|TRIGGER)\s+/i, sql) do
-      [prefix] -> {:ok, insert_schema_qualifier(sql, prefix, schema)}
-      _no_match -> {:error, {:schema_parsing_error, "sqlite_master", {:unexpected_value, sql}}}
+      [prefix] ->
+        {:ok, insert_schema_qualifier(sql, prefix, schema)}
+
+      _no_match ->
+        {:error, {:schema_parsing_error, %{context: "sqlite_master", unexpected_value: sql}}}
     end
   end
 
@@ -3019,7 +3037,7 @@ defmodule Xqlite do
       {:ok, 0}
       iex> Xqlite.set_authorizer(conn, [:delete])
       :ok
-      iex> match?({:error, {:authorization_denied, _, _}}, XqliteNIF.execute(conn, "DELETE FROM t", []))
+      iex> match?({:error, {:authorization_denied, %{code: 23}}}, XqliteNIF.execute(conn, "DELETE FROM t", []))
       true
       iex> match?({:ok, _}, XqliteNIF.query(conn, "SELECT id FROM t", []))
       true

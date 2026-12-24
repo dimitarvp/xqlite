@@ -25,7 +25,8 @@ defmodule Xqlite.FuzzChild do
   {:ok, types} = Code.Typespec.fetch_types(Xqlite)
   [union] = for {:type, {:error_reason, {:type, _, :union, union}, []}} <- types, do: union
   @reasons for {:atom, _, reason} <- union, do: reason
-  @tags for {:type, _, :tuple, [{:atom, _, tag} | _]} <- union, do: tag
+  @tags for {:type, _, :tuple, [{:atom, _, tag}, _payload]} <- union, do: tag
+  true = length(union) == length(@reasons) + length(@tags)
 
   def surface do
     for mod <- [Xqlite, XqliteNIF, Xqlite.Pragma, Xqlite.TypeExtension],
@@ -159,7 +160,7 @@ defmodule Xqlite.FuzzChild do
       {_, {:value, :ok}} -> true
       {_, {:value, {:ok, _}}} -> true
       {_, {:value, {:error, reason}}} when is_atom(reason) -> reason in @reasons
-      {_, {:value, {:error, reason}}} when is_tuple(reason) -> tagged?(reason)
+      {_, {:value, {:error, {tag, _payload}}}} -> tag in @tags
       {{_, _, 0}, {:value, value}} -> not match?({:error, _}, value)
       {{Xqlite, :stream, _}, {:value, enum}} -> is_function(enum, 2)
       {step, {:value, {:row, row}}} when step in @steps -> is_list(row)
@@ -169,8 +170,6 @@ defmodule Xqlite.FuzzChild do
       _ -> false
     end
   end
-
-  defp tagged?(tuple), do: match?([tag | _] when tag in @tags, Tuple.to_list(tuple))
 end
 
 [seed, runs | only] = System.argv()

@@ -349,7 +349,7 @@ defmodule Xqlite.NIF.StreamTest do
 
         assert {:ok, %{rows: [[_]]}} = NIF.stream_fetch(stream, 1)
 
-        assert {:error, {:constraint_violation, :constraint_foreign_key, _}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} =
                  NIF.stream_close(stream)
 
         assert :done = NIF.stream_fetch(stream, 1)
@@ -364,18 +364,18 @@ defmodule Xqlite.NIF.StreamTest do
         later =
           "INSERT INTO c (pid, v) VALUES (99, 'ok'), (99, CAST(X'FF' AS TEXT)) RETURNING v"
 
-        assert {:error, {:constraint_violation, :constraint_foreign_key, _}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} =
                  NIF.query(conn, bad, [])
 
         {:ok, first} = NIF.stream_open(conn, bad, [])
 
-        assert {:error, {:constraint_violation, :constraint_foreign_key, _}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} =
                  NIF.stream_fetch(first, 1)
 
         {:ok, second} = NIF.stream_open(conn, later, [])
         assert {:ok, %{rows: [["ok"]]}} = NIF.stream_fetch(second, 2)
 
-        assert {:error, {:constraint_violation, :constraint_foreign_key, _}} =
+        assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} =
                  NIF.stream_fetch(second, 2)
 
         assert {:ok, %{rows: [[0]]}} = NIF.query(conn, "SELECT count(*) FROM c", [])
@@ -484,7 +484,7 @@ defmodule Xqlite.NIF.StreamTest do
 
     assert {:ok, %{rows: rows}} = NIF.stream_fetch(stream, batch_size)
     assert length(rows) == 14
-    assert {:error, {:utf8_error, _, _}} = NIF.stream_fetch(stream, batch_size)
+    assert {:error, {:utf8_error, %{}}} = NIF.stream_fetch(stream, batch_size)
     assert :done = NIF.stream_fetch(stream, batch_size)
 
     NIF.stream_close(stream)
@@ -505,7 +505,7 @@ defmodule Xqlite.NIF.StreamTest do
     {:ok, stream} = NIF.stream_open(conn, "SELECT v FROM after_bad ORDER BY id", [])
 
     assert {:ok, %{rows: [["first"]]}} = NIF.stream_fetch(stream, 10)
-    assert {:error, {:utf8_error, _, _}} = NIF.stream_fetch(stream, 10)
+    assert {:error, {:utf8_error, %{}}} = NIF.stream_fetch(stream, 10)
     assert :done = NIF.stream_fetch(stream, 10)
     assert :done = NIF.stream_fetch(stream, 10)
 
@@ -517,7 +517,7 @@ defmodule Xqlite.NIF.StreamTest do
     test "isolated: a bad value opening its batch answers at once (batch size #{bs})" do
       {conn, stream, batch_size} = open_partial_stream(0, unquote(bs))
 
-      assert {:error, {:utf8_error, _, _}} = NIF.stream_fetch(stream, batch_size)
+      assert {:error, {:utf8_error, %{}}} = NIF.stream_fetch(stream, batch_size)
       assert :done = NIF.stream_fetch(stream, batch_size)
 
       NIF.stream_close(stream)
@@ -530,7 +530,7 @@ defmodule Xqlite.NIF.StreamTest do
 
     assert {:ok, %{rows: [_, _]}} = NIF.stream_fetch(stream, batch_size)
     assert {:ok, %{rows: [_]}} = NIF.stream_fetch(stream, batch_size)
-    assert {:error, {:utf8_error, _, _}} = NIF.stream_fetch(stream, batch_size)
+    assert {:error, {:utf8_error, %{}}} = NIF.stream_fetch(stream, batch_size)
 
     assert :ok = NIF.stream_close(stream)
     assert :done = NIF.stream_fetch(stream, batch_size)
@@ -556,7 +556,10 @@ defmodule Xqlite.NIF.StreamTest do
     {:ok, 1} = NIF.execute(conn, "INSERT INTO utf8_t VALUES (CAST(X'FFFE8041' AS TEXT))", [])
 
     {:ok, stream} = NIF.stream_open(conn, "SELECT val FROM utf8_t", [])
-    assert {:error, {:utf8_error, column, reason}} = NIF.stream_fetch(stream, 10)
+
+    assert {:error, {:utf8_error, %{column: column, message: reason}}} =
+             NIF.stream_fetch(stream, 10)
+
     assert column == 0
     assert is_binary(reason)
     assert String.contains?(reason, "utf-8")

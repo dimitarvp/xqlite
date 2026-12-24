@@ -278,7 +278,9 @@ defmodule Xqlite.NIF.BackupTest do
         :ok = NIF.execute_batch(conn, "CREATE TABLE kept (x); INSERT INTO kept VALUES (1)")
 
         for src <- [path | @no_file_sources] do
-          assert {:error, {:cannot_open_database, ^src, _, _}} = NIF.restore(conn, "main", src)
+          assert {:error, {:cannot_open_database, %{path: ^src}}} =
+                   NIF.restore(conn, "main", src)
+
           assert {:ok, %{rows: [[1]]}} = NIF.query(conn, "SELECT x FROM kept", [])
         end
 
@@ -336,10 +338,10 @@ defmodule Xqlite.NIF.BackupTest do
 
       test "a destination SQLite gives no file for is rejected", %{conn: conn} do
         for dest <- @no_file_sources do
-          assert {:error, {:cannot_open_database, ^dest, 14, _}} =
+          assert {:error, {:cannot_open_database, %{path: ^dest, code: 14}}} =
                    NIF.backup(conn, "main", dest)
 
-          assert {:error, {:cannot_open_database, ^dest, 14, _}} =
+          assert {:error, {:cannot_open_database, %{path: ^dest, code: 14}}} =
                    NIF.backup_with_progress(conn, "main", dest, self(), 1, [])
         end
 

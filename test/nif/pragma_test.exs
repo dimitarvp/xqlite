@@ -189,10 +189,10 @@ defmodule Xqlite.NIF.PragmaTest do
     # A name of digits passes the name check and then fails SQLite's parser,
     # which is the only way to reach the two arms that carry the statement.
     test "a refused PRAGMA names itself, whichever step refused it", %{conn: conn} do
-      assert {:error, {:cannot_execute_pragma, "42", _read_reason}} =
+      assert {:error, {:cannot_execute_pragma, %{pragma: "42"}}} =
                NIF.get_pragma(conn, "42")
 
-      assert {:error, {:cannot_execute_pragma, "42", _write_reason}} =
+      assert {:error, {:cannot_execute_pragma, %{pragma: "42"}}} =
                NIF.set_pragma(conn, "42", 1)
     end
 

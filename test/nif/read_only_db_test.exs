@@ -76,7 +76,9 @@ defmodule Xqlite.NIF.ReadOnlyDbTest do
         # The SQLite extended result code is surfaced; its low byte is the
         # primary SQLITE_READONLY (8), which discriminates the sub-reason
         # (READONLY_RECOVERY, READONLY_ROLLBACK, …) without parsing message text.
-        assert {:error, {:read_only_database, code, msg}} = NIF.execute(ro_conn, sql, [])
+        assert {:error, {:read_only_database, %{code: code, message: msg}}} =
+                 NIF.execute(ro_conn, sql, [])
+
         assert is_integer(code)
         assert Bitwise.band(code, 0xFF) == 8
         assert is_binary(msg)
@@ -84,32 +86,32 @@ defmodule Xqlite.NIF.ReadOnlyDbTest do
 
       test "UPDATE fails with :read_only_database", %{conn: ro_conn} do
         sql = "UPDATE #{@test_table_name} SET data = 'updated' WHERE id = 1;"
-        assert {:error, {:read_only_database, _, _}} = NIF.execute(ro_conn, sql, [])
+        assert {:error, {:read_only_database, %{}}} = NIF.execute(ro_conn, sql, [])
       end
 
       test "DELETE fails with :read_only_database", %{conn: ro_conn} do
         sql = "DELETE FROM #{@test_table_name} WHERE id = 1;"
-        assert {:error, {:read_only_database, _, _}} = NIF.execute(ro_conn, sql, [])
+        assert {:error, {:read_only_database, %{}}} = NIF.execute(ro_conn, sql, [])
       end
 
       test "CREATE TABLE fails with :read_only_database", %{conn: ro_conn} do
         sql = "CREATE TABLE new_ro_table (id INTEGER);"
-        assert {:error, {:read_only_database, _, _}} = NIF.execute(ro_conn, sql, [])
+        assert {:error, {:read_only_database, %{}}} = NIF.execute(ro_conn, sql, [])
       end
 
       test "execute_batch with writes fails with :read_only_database", %{conn: ro_conn} do
         sql = "INSERT INTO #{@test_table_name} (id, data) VALUES (3, 'batch');"
-        assert {:error, {:read_only_database, _, _}} = NIF.execute_batch(ro_conn, sql)
+        assert {:error, {:read_only_database, %{}}} = NIF.execute_batch(ro_conn, sql)
       end
 
       test "begin + write fails with :read_only_database", %{conn: ro_conn} do
         case NIF.begin(ro_conn) do
           :ok ->
             sql = "UPDATE #{@test_table_name} SET data = 'tx_update' WHERE id = 1;"
-            assert {:error, {:read_only_database, _, _}} = NIF.execute(ro_conn, sql, [])
+            assert {:error, {:read_only_database, %{}}} = NIF.execute(ro_conn, sql, [])
             :ok = NIF.rollback(ro_conn)
 
-          {:error, {:read_only_database, _, _}} ->
+          {:error, {:read_only_database, %{}}} ->
             :ok
         end
       end
@@ -124,7 +126,7 @@ defmodule Xqlite.NIF.ReadOnlyDbTest do
   end
 
   test "open_readonly on nonexistent file fails" do
-    assert {:error, {:cannot_open_database, _, _, _}} =
+    assert {:error, {:cannot_open_database, %{}}} =
              NIF.open_readonly("/tmp/nonexistent_readonly_test.db")
   end
 
@@ -139,7 +141,7 @@ defmodule Xqlite.NIF.ReadOnlyDbTest do
     {:ok, ro_conn} = NIF.open_in_memory_readonly(":memory:")
     assert {:ok, _} = NIF.get_pragma(ro_conn, "encoding")
 
-    assert {:error, {:read_only_database, _, _}} =
+    assert {:error, {:read_only_database, %{}}} =
              NIF.execute(ro_conn, "CREATE TABLE t (id INTEGER);", [])
 
     NIF.close(ro_conn)
@@ -154,7 +156,7 @@ defmodule Xqlite.NIF.ReadOnlyDbTest do
     dml = ["INSERT INTO s VALUES (4)", "UPDATE s SET id = 9", "DELETE FROM s"]
 
     for sql <- dml ++ ["CREATE TABLE u (x)", "DROP TABLE s", "PRAGMA user_version = 99"] do
-      assert {:error, {:read_only_database, 8, _}} = NIF.execute(ro, sql, [])
+      assert {:error, {:read_only_database, %{code: 8}}} = NIF.execute(ro, sql, [])
     end
 
     source = tmp_db_path("ro_restore")
@@ -167,7 +169,10 @@ defmodule Xqlite.NIF.ReadOnlyDbTest do
   test "a mode=memory URI opens read-only on both openers" do
     for open <- [&Xqlite.open_readonly/1, &Xqlite.open_in_memory_readonly/1] do
       {:ok, conn} = open.("file:ro_mode_#{System.unique_integer([:positive])}?mode=memory")
-      assert {:error, {:read_only_database, 8, _}} = NIF.execute(conn, "CREATE TABLE t(x)", [])
+
+      assert {:error, {:read_only_database, %{code: 8}}} =
+               NIF.execute(conn, "CREATE TABLE t(x)", [])
+
       NIF.close(conn)
     end
   end
@@ -192,7 +197,7 @@ defmodule Xqlite.NIF.ReadOnlyDbTest do
     pragmas = ["PRAGMA journal_mode = delete", "PRAGMA query_only = 0"]
     :ok = Xqlite.set_authorizer(ro, [:pragma])
     refused = Enum.map(pragmas, &NIF.execute(ro, &1, []))
-    assert Enum.all?(refused, &match?({:error, {:authorization_denied, 23, _}}, &1))
+    assert Enum.all?(refused, &match?({:error, {:authorization_denied, %{code: 23}}}, &1))
     :ok = Xqlite.remove_authorizer(ro)
     assert {:ok, %{rows: [["delete"]]}} = NIF.query(ro, "PRAGMA journal_mode = delete", [])
     assert {:ok, %{rows: [["delete"]]}} = NIF.query(rw, "PRAGMA journal_mode", [])
@@ -206,7 +211,10 @@ defmodule Xqlite.NIF.ReadOnlyDbTest do
     db = "file:ro_locked_#{System.unique_integer([:positive])}?cache=shared"
     {:ok, rw} = NIF.open_in_memory(db)
     :ok = NIF.execute_batch(rw, "CREATE TABLE s (id); BEGIN; CREATE TABLE z (x);")
-    assert {:error, {:cannot_open_database, ^db, 262, _}} = Xqlite.open_in_memory_readonly(db)
+
+    assert {:error, {:cannot_open_database, %{path: ^db, code: 262}}} =
+             Xqlite.open_in_memory_readonly(db)
+
     :ok = NIF.execute_batch(rw, "COMMIT;")
     assert {:ok, ro} = Xqlite.open_in_memory_readonly(db)
     Enum.each([ro, rw], &NIF.close/1)
@@ -224,7 +232,7 @@ defmodule Xqlite.NIF.ReadOnlyDbTest do
     assert {:ok, 0} = NIF.execute(ro, "VACUUM INTO '#{kept}'", [])
     :ok = Xqlite.set_authorizer(ro, [:attach])
     denied = NIF.execute_batch(ro, "VACUUM INTO '#{none}'")
-    assert {:error, {:authorization_denied, 23, _}} = denied
+    assert {:error, {:authorization_denied, %{code: 23}}} = denied
     {:ok, rw} = NIF.open("file:#{shared}?cache=shared")
     :ok = NIF.execute_batch(rw, "CREATE TABLE s (id);")
     {:ok, joined} = Xqlite.open("file:#{shared}?mode=ro&cache=shared")

@@ -47,7 +47,7 @@ defmodule Xqlite.ColumnNameLawTest do
       cte = "WITH s(a, b) AS (#{@sql}) SELECT * FROM s"
       assert {:ok, %{columns: ["a", "b"]}} = Xqlite.query(conn, cte)
       :ok = Xqlite.set_authorizer(conn, [:read])
-      assert {:error, {:authorization_denied, 23, _}} = Xqlite.query(conn, @sql)
+      assert {:error, {:authorization_denied, %{code: 23}}} = Xqlite.query(conn, @sql)
     end
 
     # A close frees what the readers left open and fails on a statement a rejected prepare leaked.
@@ -91,8 +91,8 @@ defmodule Xqlite.ColumnNameLawTest do
       assert {NIF.schema_columns(conn, "t"), NIF.schema_foreign_keys(conn, "t")} == {b, b}
       c = {:error, {:column_name_not_utf8, %{column: 2, name: "c\xFF"}}}
       assert NIF.schema_index_columns(conn, "ti") == c
-      assert {:error, {:utf8_error, 4, _}} = NIF.schema_foreign_keys(conn, "v")
-      assert {:error, {:utf8_error, 2, _}} = NIF.schema_foreign_keys(conn, "y")
+      assert {:error, {:utf8_error, %{column: 4}}} = NIF.schema_foreign_keys(conn, "v")
+      assert {:error, {:utf8_error, %{column: 2}}} = NIF.schema_foreign_keys(conn, "y")
     end
 
     property "the schema readers answer the first stored name that is not UTF-8 at its place",

@@ -101,8 +101,6 @@ defmodule Xqlite.Telemetry.OpenTelemetry do
 
   defp error_type(reason) when is_atom(reason), do: Atom.to_string(reason)
   defp error_type({tag, _}) when is_atom(tag), do: Atom.to_string(tag)
-  defp error_type({tag, _, _}) when is_atom(tag), do: Atom.to_string(tag)
-  defp error_type({tag, _, _, _}) when is_atom(tag), do: Atom.to_string(tag)
   defp error_type(%struct{}), do: inspect(struct)
   defp error_type(_reason), do: "error"
 end

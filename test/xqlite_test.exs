@@ -151,7 +151,7 @@ defmodule XqliteTest do
           )
 
         error = assert_raise(Xqlite.StreamError, fn -> Enum.to_list(stream) end)
-        assert {:utf8_error, 0, detail} = error.reason
+        assert {:utf8_error, %{column: 0, message: detail}} = error.reason
         assert is_binary(detail)
         assert is_binary(error.message)
       end
@@ -183,7 +183,7 @@ defmodule XqliteTest do
         assert [{:ok, %{"v" => "g1"}}, {:ok, %{"v" => "g2"}}, {:error, reason}] =
                  Enum.to_list(stream)
 
-        assert {:utf8_error, 0, _detail} = reason
+        assert {:utf8_error, %{column: 0}} = reason
       end
 
       # --- a stream runs once ---
@@ -212,7 +212,7 @@ defmodule XqliteTest do
             batch_size: 1
           )
 
-        assert [{:ok, _}, {:ok, _}, {:error, {:utf8_error, _, _}}] = Enum.to_list(stream)
+        assert [{:ok, _}, {:ok, _}, {:error, {:utf8_error, %{}}}] = Enum.to_list(stream)
         assert Enum.to_list(stream) == [{:error, :stream_consumed}]
       end
 
@@ -436,7 +436,7 @@ defmodule XqliteTest do
           |> Enum.split(14)
 
         assert Enum.map(rows, &row_id/1) == Enum.to_list(1..14)
-        assert [{:error, {:utf8_error, _, _}}] = tail
+        assert [{:error, {:utf8_error, %{}}}] = tail
       end
 
       property "every mode delivers the good rows and stops right after them", %{conn: conn} do
@@ -500,7 +500,7 @@ defmodule XqliteTest do
         CREATE TABLE fk_child (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES fk_parent(id));
         """)
 
-      assert {:error, {:constraint_violation, :constraint_foreign_key, _}} =
+      assert {:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} =
                NIF.execute(conn, "INSERT INTO fk_child (id, parent_id) VALUES (1, 999)", [])
     end
   end
@@ -647,11 +647,11 @@ defmodule XqliteTest do
   defp row_id(other), do: other
 
   defp assert_step_error(reason, :utf8) do
-    assert {:utf8_error, _, _} = reason
+    assert {:utf8_error, %{}} = reason
   end
 
   defp assert_step_error(reason, :overflow) do
-    assert {:sqlite_failure, _, _, _} = reason
+    assert {:sqlite_failure, %{}} = reason
   end
 
   defp assert_stream_outcome(stream, :emit_error, expected_ids, kind) do

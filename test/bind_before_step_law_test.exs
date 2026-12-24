@@ -56,7 +56,7 @@ defmodule Xqlite.BindBeforeStepLawTest do
 
   @moduletag timeout: 300_000
 
-  @overflow {:error, {:sqlite_failure, 1, 1}}
+  @overflow {:error, {:sqlite_failure, %{code: 1, extended_code: 1}}}
   @seed "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, v, w, x, n); DELETE FROM t; " <>
           "INSERT INTO t VALUES (1, 'a', 'a', 'a', 1), (2, 'b', 'b', 'b', 2), (3, 'c', 'c', 'c', 3);"
   @select %{0 => "id, abs(n), v", 1 => "id, :a, abs(n), v", 3 => "id, :a, :b, :c, abs(n), v"}
@@ -289,7 +289,7 @@ defmodule Xqlite.BindBeforeStepLawTest do
   defp run(%{kind: :read, trouble: :overflow} = s), do: read_rows(s, 2) ++ [@overflow]
 
   defp run(%{kind: :read} = s),
-    do: read_rows(s, 2) ++ [{:error, {:utf8_error, s.n + 2}}, :done]
+    do: read_rows(s, 2) ++ [{:error, {:utf8_error, %{column: s.n + 2}}}, :done]
 
   defp run(%{trouble: :overflow}), do: [@overflow]
   defp run(%{kind: :write}), do: [:done]
@@ -299,7 +299,7 @@ defmodule Xqlite.BindBeforeStepLawTest do
     do: Enum.map(1..count, &{:row, [&1 | s.bound] ++ [&1, <<?a + &1 - 1>>]})
 
   defp next_pos({:row, _row}, pos), do: pos + 1
-  defp next_pos({:error, {:utf8_error, _column}}, pos), do: pos + 1
+  defp next_pos({:error, {:utf8_error, %{}}}, pos), do: pos + 1
   defp next_pos(_end, _pos), do: 0
 
   defp effect(%{n: 0}), do: ["!"]
@@ -315,7 +315,7 @@ defmodule Xqlite.BindBeforeStepLawTest do
       {{:done, next}, _rows} ->
         {{:ok, %{rows: Enum.reverse(rows), done: true}}, next}
 
-      {{{:error, {:utf8_error, _column}} = error, next}, [_ | _]} ->
+      {{{:error, {:utf8_error, %{}}} = error, next}, [_ | _]} ->
         {{:ok, %{rows: Enum.reverse(rows), done: false}}, %{next | held: error}}
 
       {{error, next}, _rows} ->
@@ -351,9 +351,8 @@ defmodule Xqlite.BindBeforeStepLawTest do
     rows
   end
 
-  defp shape({:error, {:sqlite_failure, code, extended, _message}}),
-    do: {:error, {:sqlite_failure, code, extended}}
+  defp shape({:error, {tag, %{message: _text} = details}}),
+    do: {:error, {tag, Map.delete(details, :message)}}
 
-  defp shape({:error, {:utf8_error, column, _reason}}), do: {:error, {:utf8_error, column}}
   defp shape(answer), do: answer
 end

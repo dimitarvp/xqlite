@@ -306,9 +306,11 @@ defmodule Xqlite.NIF.QueryTest do
 
       test "query/3 answers a bad value or a failed step alone, no rows", %{conn: conn} do
         unreadable = "SELECT column1 FROM (VALUES ('a'), ('b'), (CAST(x'FF' AS TEXT)))"
-        assert {:error, {:utf8_error, 0, _reason}} = NIF.query(conn, unreadable, [])
+        assert {:error, {:utf8_error, %{column: 0}}} = NIF.query(conn, unreadable, [])
         overflow = "SELECT abs(column1) FROM (VALUES (1), (-9223372036854775808))"
-        assert {:error, {:sqlite_failure, 1, 1, _message}} = NIF.query(conn, overflow, [])
+
+        assert {:error, {:sqlite_failure, %{code: 1, extended_code: 1}}} =
+                 NIF.query(conn, overflow, [])
       end
     end
   end

@@ -615,7 +615,7 @@ defmodule Xqlite.Telemetry do
   > `Xqlite.set_busy_policy/2`. See `Xqlite.Telemetry.Bridge` for the
   > rationale.
   """
-  @spec bridge(reference(), keyword()) :: {:ok, struct()} | {:error, term()}
+  @spec bridge(reference(), keyword()) :: {:ok, struct()} | Xqlite.error()
   def bridge(conn, opts \\ []) when is_reference(conn) do
     Xqlite.Telemetry.Bridge.bridge_per_conn(conn, opts)
   end
@@ -633,7 +633,7 @@ defmodule Xqlite.Telemetry do
 
   Any other key answers `{:error, {:invalid_option, _}}`.
   """
-  @spec bridge_log(keyword()) :: {:ok, struct()} | {:error, term()}
+  @spec bridge_log(keyword()) :: {:ok, struct()} | Xqlite.error()
   def bridge_log(opts \\ []) do
     Xqlite.Telemetry.Bridge.bridge_log_global(opts)
   end
