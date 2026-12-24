@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returned `{:error, {:invalid_limit_category, _}}`. The documentation of
   `Xqlite.put_limit/3` says what SQLite answers when each one is passed.
 
+- **Every hook registers through `Xqlite`.** Five kinds had only a raw function in
+  `XqliteNIF`. They now have `Xqlite.register_update_hook/3`, `register_wal_hook/3`,
+  `register_commit_hook/3`, `register_rollback_hook/3` and `register_log_hook/2`, and
+  each has its `unregister_*` function beside it. All take the option `:tag`, an atom
+  that comes back in every message, so one process can tell the messages of several
+  connections apart; `Xqlite.register_busy_observer/3` takes it now too. An option
+  that is wrong answers `{:error, {:invalid_option, _}}`, where a raw function raises
+  for a tag that is no atom. The new type `Xqlite.hook_message` lists the seven
+  messages with the type of every key.
+
 ### Changed
 
 - **Breaking: every error reason is an atom or a pair `{tag, payload}`.** Thirteen
@@ -61,6 +71,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `n` was the value's one-based place in its row and is now zero-based, as `:column`
   is in every other reason. `:position`, the place of a refused parameter in the list
   you passed, stays one-based.
+
+- **Breaking: every hook message is `{kind, map}`, and the map always holds `:tag`.**
+  Seven kinds of message told their facts apart by position, and the progress message
+  had one element more when a tag was given. Each kind now has one map whose keys name
+  its facts. `:tag` is the atom the registration gave, or `nil`. Change your matches:
+  - `{:xqlite_update, action, db_name, table, rowid}` →
+    `{:xqlite_update, %{action: action, db_name: db_name, table: table, rowid: rowid, tag: tag}}`
+  - `{:xqlite_wal, db_name, pages}` →
+    `{:xqlite_wal, %{db_name: db_name, wal_pages: pages, tag: tag}}`
+  - `{:xqlite_commit}` → `{:xqlite_commit, %{tag: tag}}`
+  - `{:xqlite_rollback}` → `{:xqlite_rollback, %{tag: tag}}`
+  - `{:xqlite_log, code, message}` →
+    `{:xqlite_log, %{code: code, message: message, tag: tag}}`
+  - `{:xqlite_busy, retries, elapsed_ms}` →
+    `{:xqlite_busy, %{retries: retries, elapsed_ms: elapsed_ms, tag: tag}}`
+  - `{:xqlite_progress, count, elapsed_ms}` and
+    `{:xqlite_progress, tag, count, elapsed_ms}` →
+    `{:xqlite_progress, %{callback_count: count, elapsed_ms: elapsed_ms, tag: tag}}`
+
+  The raw registrations take the tag, an atom or `nil`, as a new last argument:
+  `XqliteNIF.register_update_hook/3`, `register_wal_hook/3`, `register_commit_hook/3`,
+  `register_rollback_hook/3`, `register_busy_observer/3` and `register_log_hook/2`
+  replace the functions with one argument less, and `XqliteNIF.register_progress_hook/4`
+  takes an atom or `nil` where it took a string or `nil`. The
+  `{:xqlite_backup_progress, map}` message and the telemetry bridge's events are the
+  same as before.
 
 - **The bundled SQLite is 3.55.0.** It moves from 3.53.2, with rusqlite from 0.40.2
   to 0.44.0 and the rustler crate from 0.38.0 to 0.39.0. SQLite is now
@@ -123,9 +159,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   commit and rollback hooks, its progress handler and its authorizer. It now keeps
   all of them.
 
-- **Closing a connection inside a transaction now sends `{:xqlite_rollback}`.**
+- **Closing a connection inside a transaction now sends a rollback message.**
   SQLite rolls an open transaction back when its connection closes. Every
-  subscriber of `XqliteNIF.register_rollback_hook/2` now receives one message
+  subscriber of `Xqlite.register_rollback_hook/3` now receives one message
   for that rollback, after `Xqlite.close/1` and after a connection that was
   dropped without it. The telemetry bridge turns it into
   `[:xqlite, :hook, :rollback]`. Before, both closes sent nothing. One close
@@ -190,14 +226,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   different.
 
 - **One function in the Rust crate sends every message to a subscriber.**
-  Eight functions, one for each kind of message (`{:xqlite_busy, ...}`,
-  `{:xqlite_progress, ...}`, `{:xqlite_wal, ...}`, `{:xqlite_log, ...}`,
-  `{:xqlite_update, ...}`, `{:xqlite_commit}`, `{:xqlite_rollback}` and
-  `{:xqlite_backup_progress, ...}`), each allocated the memory for their
-  message and freed it on their last line, so a panic in between would have
-  leaked it. They now share one function, where a `core::mem::DropGuard`
-  frees it on every way out. Every message is the same as before, and no
-  panic is known in any of the eight.
+  Eight functions, one for each kind of message (`:xqlite_busy`,
+  `:xqlite_progress`, `:xqlite_wal`, `:xqlite_log`, `:xqlite_update`,
+  `:xqlite_commit`, `:xqlite_rollback` and `:xqlite_backup_progress`), each
+  allocated the memory for their message and freed it on their last line, so a
+  panic in between would have leaked it. They now share one function, where a
+  `core::mem::DropGuard` frees it on every way out. No panic is known in any
+  of the eight.
 
 - **The commit and rollback hooks are registered with SQLite directly.** The
   Rust crate gave rusqlite a closure for each of the two; it now registers a C
@@ -207,21 +242,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an open transaction back and calls the rollback hook, so closing a connection
   inside a transaction would read freed memory. xqlite 0.16.0 used rusqlite
   0.40, which is not affected; the change is what made rusqlite 0.44 safe to
-  take. Every `{:xqlite_commit}` and `{:xqlite_rollback}` message during a
-  connection's life is the same as before.
+  take. During a connection's life, the commit and rollback messages come at the
+  same moments as before.
 
 ### Fixed
+
+- **A progress tag comes back as the atom you gave.** A `:tag` of
+  `Xqlite.register_progress_hook/3` that was not ASCII came back in the
+  messages as another atom, and one longer than 255 bytes ended the whole VM.
+  Every hook now keeps the atom itself.
 
 - **A `wal_autocheckpoint` write that fails no longer silences the
   connection's WAL subscribers.** SQLite takes xqlite's WAL callback off
   while it compiles `PRAGMA wal_autocheckpoint = N`, and
   `XqliteNIF.set_pragma/3`, which `Xqlite.Pragma.put/3` calls, put it back
   only when the whole call succeeded. When memory ran out later in the same
-  compile, for example under a `hard_heap_limit`, the subscribers of
-  `XqliteNIF.register_wal_hook/2` heard no more commits until the next
-  successful write of that PRAGMA. The callback now goes back whatever the
-  write returns, and a failed write leaves the threshold
-  `Xqlite.Pragma.get/2` answers as it was. The flag around the library's own
+  compile, for example under a `hard_heap_limit`, those subscribers heard no
+  more commits until the next successful write of that PRAGMA. The callback
+  now goes back whatever the write returns, and a failed write leaves the
+  threshold `Xqlite.Pragma.get/2` answers as it was. The flag around the library's own
   PRAGMA reads and the SQL length limit that `deserialize/4` raises for its
   schema reset are now put back by a `core::mem::DropGuard` too.
 

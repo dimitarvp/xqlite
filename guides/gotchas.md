@@ -399,9 +399,10 @@ answers the error —
 `{:constraint_violation, %{kind: :constraint_foreign_key}}`,
 `{:database_busy, %{retry: :call}}` once the busy settings give up, or
 `:statement_mid_run` — and rolls
-nothing back: the writes and the locks stay, and no `{:xqlite_rollback}`
-message is sent. Repair and commit again, or call `Xqlite.rollback/1`.
-`Xqlite.autocommit/1` answers `{:ok, false}` while the transaction is open.
+nothing back: the writes and the locks stay, and no
+`{:xqlite_rollback, %{tag: _}}` message is sent. Repair and commit again, or
+call `Xqlite.rollback/1`. `Xqlite.autocommit/1` answers `{:ok, false}` while
+the transaction is open.
 
 ```elixir
 # child.parent_id is a DEFERRABLE INITIALLY DEFERRED foreign key to parent.id
@@ -416,7 +417,7 @@ message is sent. Repair and commit again, or call `Xqlite.rollback/1`.
 statement is run to its end, reset or finalized, or the blob is closed. A
 constraint error inside the transaction, under the default `ABORT`, undoes
 only its own statement. `Xqlite.close/1` rolls an open transaction back and
-sends `{:xqlite_rollback}` to the rollback subscribers.
+sends `{:xqlite_rollback, %{tag: _}}` to the rollback subscribers.
 
 ### Delete sessions before the connection
 
@@ -510,7 +511,7 @@ wall-time cap per call.
 SQLite has exactly **one** busy-handler slot per connection, and xqlite
 takes it on every connection as the connection opens: the busy policy
 (`Xqlite.set_busy_policy/2`), the busy observers
-(`Xqlite.register_busy_observer/2`) and the busy timeout all live behind
+(`Xqlite.register_busy_observer/3`) and the busy timeout all live behind
 that one callback, which answers SQLite at once so that a call waits in its
 own process. SQLite zeroes the timeout it stores whenever another callback
 holds the slot, so `PRAGMA busy_timeout` read in SQL answers `0` on every
@@ -549,6 +550,23 @@ process between attempts and holds the mutex only while an attempt runs.
 The [Security](security.md) guide's "Thread-safety model" section is the
 canonical home for this — it explains the per-connection mutex model this
 case sits inside.
+
+### A hook message costs time in the call that causes it
+
+A hook message is built and sent inside the call that causes it, and costs
+that call about one microsecond. Two hooks can send a great many:
+
+- The update hook sends one message for every changed row to every
+  subscriber. On one machine, one `INSERT` of a million rows into an
+  in-memory database took 0.10 s with no subscriber and 1.1 s with one.
+- The progress hook's `:every_n` decides how many callback runs make one
+  message. On the same machine, a recursive count to a million took 0.07 s
+  with no subscriber and 1.7 s with one at `every_n: 1`, which sent
+  2.1 million messages.
+
+With no subscriber, a hook costs nothing that was measured. So unregister a
+subscriber you no longer need, and leave `:every_n` at its default of 1000
+or higher unless you need every tick.
 
 ### Give each process its own connection — a shared handle serializes
 

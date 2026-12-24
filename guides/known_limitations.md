@@ -98,7 +98,7 @@ fails with a syntax error, as in `PRAGMA foreign_keys = OFF garbage`: the
 call answers `{:error, {:sql_input_error, _}}` and foreign-key enforcement
 is off. Two such PRAGMAs do more than change a setting: a `temp_store` change
 drops every TEMP table, and a `wal_autocheckpoint` write takes the WAL hook
-from the library, so `XqliteNIF.register_wal_hook/2` subscribers hear no
+from the library, so `Xqlite.register_wal_hook/3` subscribers hear no
 more commits while `XqliteNIF.get_pragma/2` still reads the library's
 threshold.
 
@@ -166,8 +166,9 @@ inside, write it again once the transaction has ended.
   `main` database lacks, that has fewer columns there, or whose primary key is
   laid out differently there, under every strategy, and still answers `:ok`. It
   is SQLite's own rule (`sessionChangesetApply` in `sqlite3.c`), and the only
-  trace is a line in SQLite's log, which `XqliteNIF.register_log_hook/1` sends
-  you as `{:xqlite_log, 17, _}`. Compare the tables before you apply.
+  trace is a line in SQLite's log, which `Xqlite.register_log_hook/2` sends you
+  as `{:xqlite_log, %{code: 17, message: _, tag: _}}`. Compare the tables before
+  you apply.
 - A target table with no primary key is not skipped when the changeset's key is
   its first column alone: SQLite takes the table's rowid for that column, so
   the key becomes the rowid, every other value lands one column too early, and
@@ -267,9 +268,9 @@ inside, write it again once the transaction has ended.
   it is released; when another connection holds a lock that commit needs (in
   rollback-journal mode, any reader of the file), SQLite rolls the write back
   at once, and only the connection's rollback-hook subscribers hear it, as
-  `{:xqlite_rollback}`. A connection dropped without `close/1` runs its WAL
-  checkpoint on the release thread, and sends the same message from there for a
-  transaction it left open. A release finishes after the collection
+  `{:xqlite_rollback, %{tag: _}}`. A connection dropped without `close/1` runs
+  its WAL checkpoint on the release thread, and sends the same message from
+  there for a transaction it left open. A release finishes after the collection
   returns, so another connection can meet the handle's lock right after the
   collection. Finalize your write statements, close streams and blobs, and
   close connections with `close/1` yourself.
@@ -281,10 +282,10 @@ inside, write it again once the transaction has ended.
   `XqliteNIF.blob_close/1` end them and answer a commit that fails there.
   When `close/1` ends such a handle, no call answers: SQLite rolls the writes
   back, and only the connection's rollback-hook subscribers hear it, as
-  `{:xqlite_rollback}`. End such handles yourself. A blob read, write or size
-  call that meets a row its own connection has changed since the open ends the
-  handle too: inside that call SQLite finalizes the blob's statement and drops
-  the result (`blobReadWrite` in `sqlite3.c`). In autocommit mode that commits
+  `{:xqlite_rollback, %{tag: _}}`. End such handles yourself. A blob read,
+  write or size call that meets a row its own connection has changed since the
+  open ends the handle too: inside that call SQLite finalizes the blob's
+  statement and drops the result (`blobReadWrite` in `sqlite3.c`). In autocommit mode that commits
   the connection's pending writes, or rolls them back when the commit fails,
   and the call answers code 4 either way.
 - A statement, stream or blob that has started and not finished stops some schema

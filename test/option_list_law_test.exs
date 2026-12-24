@@ -30,7 +30,12 @@ defmodule Xqlite.OptionListLawTest do
                synchronous temp_store wal_autocheckpoint)a,
           set_busy_policy: [:max_elapsed_ms, :max_retries, :sleep_ms],
           register_busy_observer: [:tag],
+          register_commit_hook: [:tag],
+          register_log_hook: [:tag],
           register_progress_hook: [:every_n, :tag],
+          register_rollback_hook: [:tag],
+          register_update_hook: [:tag],
+          register_wal_hook: [:tag],
           stream: [:batch_size, :cancel_tokens, :on_error, :type_extensions],
           bridge: [:hooks, :progress, :tag],
           bridge_log: [:tag]
@@ -47,7 +52,12 @@ defmodule Xqlite.OptionListLawTest do
               open_in_memory: [foreign_keys: true, journal_mode: :memory],
               set_busy_policy: [max_retries: 0, sleep_ms: 0],
               register_busy_observer: [tag: :t],
+              register_commit_hook: [tag: :t],
+              register_log_hook: [tag: :t],
               register_progress_hook: [every_n: 1, tag: :t],
+              register_rollback_hook: [tag: :t],
+              register_update_hook: [tag: :t],
+              register_wal_hook: [tag: :t],
               stream: [batch_size: 1, on_error: :halt],
               bridge: [tag: :t],
               bridge_log: [tag: :t]
@@ -66,7 +76,12 @@ defmodule Xqlite.OptionListLawTest do
     {:load_extension, :entry_point, 1},
     {:deserialize, :read_only, "yes"},
     {:backup_with_progress, :schema, 1},
-    {:register_busy_observer, :tag, "x"}
+    {:register_busy_observer, :tag, "x"},
+    {:register_commit_hook, :tag, "x"},
+    {:register_log_hook, :tag, "x"},
+    {:register_rollback_hook, :tag, "x"},
+    {:register_update_hook, :tag, "x"},
+    {:register_wal_hook, :tag, "x"}
   ]
 
   @bridge_faults [
@@ -174,8 +189,11 @@ defmodule Xqlite.OptionListLawTest do
   defp call(:open_in_memory, _conn, opts), do: Xqlite.open_in_memory(opts)
   defp call(:set_busy_policy, conn, opts), do: Xqlite.set_busy_policy(conn, opts)
 
+  defp call(:register_log_hook, _conn, opts), do: Xqlite.register_log_hook(self(), opts)
+
   defp call(function, conn, opts)
-       when function in [:register_busy_observer, :register_progress_hook],
+       when function in ~w(register_busy_observer register_commit_hook register_progress_hook
+                           register_rollback_hook register_update_hook register_wal_hook)a,
        do: apply(Xqlite, function, [conn, self(), opts])
 
   defp call(:bridge, conn, opts), do: Xqlite.Telemetry.bridge(conn, opts)

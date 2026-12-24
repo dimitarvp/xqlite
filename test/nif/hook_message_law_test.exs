@@ -24,6 +24,14 @@ defmodule Xqlite.NIF.HookMessageLawTest do
     xqlite_wal: :register_wal_hook
   }
 
+  @twins %{
+    xqlite_commit: :unregister_commit_hook,
+    xqlite_log: :unregister_log_hook,
+    xqlite_rollback: :unregister_rollback_hook,
+    xqlite_update: :unregister_update_hook,
+    xqlite_wal: :unregister_wal_hook
+  }
+
   @facts %{
     xqlite_busy: [:elapsed_ms, :retries],
     xqlite_commit: [],
@@ -37,23 +45,45 @@ defmodule Xqlite.NIF.HookMessageLawTest do
   @counting "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5) " <>
               "SELECT count(*) FROM c"
 
-  for_each_opener "tags" do
+  for_each_opener "tags and handles" do
     property "the tag of a message is the atom the registration gave", %{conn: conn} do
       check all(tag <- tag(), max_runs: 2000) do
         assert {:ok, progress} =
                  Xqlite.register_progress_hook(conn, self(), every_n: 1, tag: tag)
 
-        assert {:ok, rollback} = NIF.register_rollback_hook(conn, self(), tag)
+        assert {:ok, rollback} = Xqlite.register_rollback_hook(conn, self(), tag: tag)
 
         :ok = NIF.begin(conn, :deferred)
         {:ok, _} = NIF.query(conn, @counting, [])
         :ok = NIF.rollback(conn)
-        :ok = NIF.unregister_progress_hook(conn, progress)
-        :ok = NIF.unregister_rollback_hook(conn, rollback)
+        :ok = Xqlite.unregister_progress_hook(conn, progress)
+        :ok = Xqlite.unregister_rollback_hook(conn, rollback)
 
         assert tags(received()) == [xqlite_progress: tag, xqlite_rollback: tag]
       end
     end
+
+    property "every twin answers :ok for a handle nothing issued", %{conn: conn} do
+      for {kind, _twin} <- @twins, do: assert(:ok = unregister(kind, conn, 2 ** 64))
+
+      check all(exponent <- integer(0..200), offset <- integer(0..1000), max_runs: 2000) do
+        for {kind, _twin} <- @twins,
+            do: assert(:ok = unregister(kind, conn, 2 ** exponent + offset - 1))
+      end
+    end
+  end
+
+  test "a handle unregisters through its twin, and its messages alone stop" do
+    {conn, holder} = open_two("hook_twins")
+    kinds = @twins |> Map.keys() |> Enum.sort()
+
+    for kind <- kinds do
+      register(kind, conn, :kept)
+      assert :ok = unregister(kind, conn, register(kind, conn, :removed))
+    end
+
+    fire_every_hook(conn, holder)
+    assert tags(received()) == Enum.map(kinds, &{&1, :kept})
   end
 
   test "every kind sends its facts with the tag, and with nil where none was given" do
@@ -147,15 +177,23 @@ defmodule Xqlite.NIF.HookMessageLawTest do
   end
 
   defp register(:xqlite_log, _conn, tag) do
-    assert {:ok, handle} = NIF.register_log_hook(self(), tag)
-    on_exit(fn -> NIF.unregister_log_hook(handle) end)
+    assert {:ok, handle} = Xqlite.register_log_hook(self(), tag: tag)
+    on_exit(fn -> Xqlite.unregister_log_hook(handle) end)
+    handle
   end
 
-  defp register(:xqlite_progress, conn, tag),
-    do: assert({:ok, _} = NIF.register_progress_hook(conn, self(), 1, tag))
+  defp register(:xqlite_progress, conn, tag) do
+    assert {:ok, handle} = Xqlite.register_progress_hook(conn, self(), every_n: 1, tag: tag)
+    handle
+  end
 
-  defp register(kind, conn, tag),
-    do: assert({:ok, _} = apply(NIF, @on_a_connection[kind], [conn, self(), tag]))
+  defp register(kind, conn, tag) do
+    assert {:ok, handle} = apply(Xqlite, @on_a_connection[kind], [conn, self(), [tag: tag]])
+    handle
+  end
+
+  defp unregister(:xqlite_log, _conn, handle), do: Xqlite.unregister_log_hook(handle)
+  defp unregister(kind, conn, handle), do: apply(Xqlite, @twins[kind], [conn, handle])
 
   # The write is an update, a commit, a WAL append and progress; the join on a
   # column without an index makes SQLite log the index it builds; the last write

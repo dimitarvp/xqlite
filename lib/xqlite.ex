@@ -295,6 +295,15 @@ defmodule Xqlite do
   `Xqlite.TypeExtension.encode_params/2` and `Xqlite.TypeExtension.decode_rows/2`, which judge
   it the same way.
 
+  Three come from the built-in extensions, for a value they cannot store; a function that
+  takes `:type_extensions` answers them in the `:reason` of a `:type_extension_refused`.
+  `:non_finite` is a `Decimal` that is NaN or infinite. `:too_many_digits` is one whose plain
+  text needs more digits than the `:maximum` its extension writes. `:json_encode_failed` is a
+  map or list Jason cannot encode, with Jason's exception in `:reason`.
+
+  `:telemetry_disabled` is `Xqlite.Telemetry.bridge/2` or `Xqlite.Telemetry.bridge_log/1`
+  called in a build compiled without telemetry, the default.
+
   `:duplicate_column_name` is a statement `Xqlite.stream/4` cannot stream: a
   stream row is a map keyed by column name, and a map cannot hold two entries
   under one key, so two columns of one name would lose the first value. It
@@ -497,6 +506,30 @@ defmodule Xqlite do
   option for the per-mode element shapes.
   """
   @type stream_on_error :: :raise | :halt | :emit_error
+
+  @typedoc """
+  A message that a hook sends to a process registered for it.
+
+  It is `{kind, map}`. The map holds the facts of its kind, which the doc of the
+  `register_*` function explains, and always `:tag`: the atom the registration gave, or `nil`.
+  """
+  @type hook_message ::
+          {:xqlite_update,
+           %{
+             action: :insert | :update | :delete | :unknown,
+             db_name: binary(),
+             table: binary(),
+             rowid: integer(),
+             tag: atom()
+           }}
+          | {:xqlite_wal, %{db_name: binary(), wal_pages: non_neg_integer(), tag: atom()}}
+          | {:xqlite_commit, %{tag: atom()}}
+          | {:xqlite_rollback, %{tag: atom()}}
+          | {:xqlite_log, %{code: integer(), message: binary(), tag: atom()}}
+          | {:xqlite_busy,
+             %{retries: non_neg_integer(), elapsed_ms: non_neg_integer(), tag: atom()}}
+          | {:xqlite_progress,
+             %{callback_count: non_neg_integer(), elapsed_ms: non_neg_integer(), tag: atom()}}
 
   @doc """
   Opens a database connection with opinionated defaults and validated options.
@@ -2854,7 +2887,7 @@ defmodule Xqlite do
   own handle for `unregister_busy_observer/2` — and they fire whether
   or not a retry policy is installed. `Xqlite.Telemetry.bridge/2` can
   subscribe with `hooks: [:busy]` to re-emit deliveries as
-  `[:xqlite, :hook, :busy]` telemetry.
+  `[:xqlite, :hook, :busy]` telemetry. `t:hook_message/0` lists every hook's message.
 
   The connection's single busy slot is xqlite's from the open on; observing does not change how
   long a call waits, and a raw `XqliteNIF` call that answers busy without waiting sends nothing.
@@ -2865,10 +2898,7 @@ defmodule Xqlite do
   """
   @spec register_busy_observer(conn(), pid(), keyword()) :: {:ok, non_neg_integer()} | error()
   def register_busy_observer(conn, pid, opts \\ []) when is_pid(pid) do
-    with :ok <- judge_options(opts, [:tag]),
-         {:ok, tag} <- hook_tag(Keyword.get(opts, :tag)) do
-      XqliteNIF.register_busy_observer(conn, pid, tag)
-    end
+    register_tagged(opts, &XqliteNIF.register_busy_observer(conn, pid, &1))
   end
 
   @doc """
@@ -3092,6 +3122,7 @@ defmodule Xqlite do
 
   to `pid`. `callback_count` is how many callback runs this subscriber had seen before
   this one; `elapsed_ms` is the wall time since this specific subscriber was registered.
+  `t:hook_message/0` lists every hook's message.
 
   Multiple subscribers can coexist independently — each gets its own
   opaque handle, and unregistering one never affects another.
@@ -3134,6 +3165,13 @@ defmodule Xqlite do
   defp hook_tag(tag) when is_atom(tag), do: {:ok, tag}
   defp hook_tag(value), do: invalid_option(:tag, value, :invalid_value)
 
+  defp register_tagged(opts, register) do
+    with :ok <- judge_options(opts, [:tag]),
+         {:ok, tag} <- hook_tag(Keyword.get(opts, :tag)) do
+      register.(tag)
+    end
+  end
+
   @doc """
   Unregisters a progress-tick subscriber by handle.
 
@@ -3144,6 +3182,136 @@ defmodule Xqlite do
   @spec unregister_progress_hook(conn(), non_neg_integer()) :: :ok | error()
   def unregister_progress_hook(conn, handle) when is_integer(handle) and handle >= 0 do
     XqliteNIF.unregister_progress_hook(conn, min(handle, @largest_hook_handle))
+  end
+
+  @doc """
+  Registers a subscriber to the row changes of the connection.
+
+  Each row change that SQLite reports to its update hook sends
+
+      {:xqlite_update, %{action: action, db_name: db_name, table: table, rowid: rowid, tag: tag}}
+
+  to `pid`. `action` is `:insert`, `:update` or `:delete` (`:unknown` for any other SQLite code),
+  `db_name` (`"main"`, `"temp"` or an attached database) and `table` are the names' bytes, UTF-8
+  or not, and `rowid` is the row's. The message comes before the commit, so a change that is
+  rolled back later was sent too. SQLite reports no change of a `WITHOUT ROWID` table, no row a
+  `REPLACE` conflict deletes and, in most cases, no row of a `DELETE` without a `WHERE`.
+
+  The option `:tag` (atom, default `nil`) is the `:tag` of each message, see `t:hook_message/0`.
+  Returns `{:ok, handle}`, the handle for `unregister_update_hook/2`, or `{:error, reason}`.
+  `XqliteNIF.register_update_hook/3` says in detail when SQLite calls the hook.
+  """
+  @spec register_update_hook(conn(), pid(), keyword()) :: {:ok, non_neg_integer()} | error()
+  def register_update_hook(conn, pid, opts \\ []) when is_pid(pid) do
+    register_tagged(opts, &XqliteNIF.register_update_hook(conn, pid, &1))
+  end
+
+  @doc "Unregisters a row-change subscriber by handle, as `unregister_busy_observer/2` does."
+  @spec unregister_update_hook(conn(), non_neg_integer()) :: :ok | error()
+  def unregister_update_hook(conn, handle) when is_integer(handle) and handle >= 0 do
+    XqliteNIF.unregister_update_hook(conn, min(handle, @largest_hook_handle))
+  end
+
+  @doc """
+  Registers a subscriber to the write-ahead log (WAL) of the connection.
+
+  Each commit in WAL mode, once it is done, sends
+
+      {:xqlite_wal, %{db_name: db_name, wal_pages: wal_pages, tag: tag}}
+
+  to `pid`. `db_name` is the bytes of the database's name, UTF-8 or not, and `wal_pages` is how
+  many pages its WAL holds then. A `PRAGMA wal_autocheckpoint = N` sent as SQL stops the
+  messages until `Xqlite.Pragma.put/3` writes that PRAGMA again.
+
+  The option `:tag` (atom, default `nil`) is the `:tag` of each message, see `t:hook_message/0`.
+  Returns `{:ok, handle}`, the handle for `unregister_wal_hook/2`, or `{:error, reason}`.
+  `XqliteNIF.register_wal_hook/3` says in detail when SQLite calls the hook, and how xqlite
+  runs the automatic checkpoints beside it.
+  """
+  @spec register_wal_hook(conn(), pid(), keyword()) :: {:ok, non_neg_integer()} | error()
+  def register_wal_hook(conn, pid, opts \\ []) when is_pid(pid) do
+    register_tagged(opts, &XqliteNIF.register_wal_hook(conn, pid, &1))
+  end
+
+  @doc "Unregisters a WAL subscriber by handle, as `unregister_busy_observer/2` does."
+  @spec unregister_wal_hook(conn(), non_neg_integer()) :: :ok | error()
+  def unregister_wal_hook(conn, handle) when is_integer(handle) and handle >= 0 do
+    XqliteNIF.unregister_wal_hook(conn, min(handle, @largest_hook_handle))
+  end
+
+  @doc """
+  Registers a subscriber to the commits of the connection.
+
+  Just before each commit, in every journal mode, sends
+
+      {:xqlite_commit, %{tag: tag}}
+
+  to `pid`. The hook only watches: it never stops a commit.
+
+  The option `:tag` (atom, default `nil`) is the `:tag` of each message, see `t:hook_message/0`.
+  Returns `{:ok, handle}`, the handle for `unregister_commit_hook/2`, or `{:error, reason}`.
+  `XqliteNIF.register_commit_hook/3` is the raw function behind it.
+  """
+  @spec register_commit_hook(conn(), pid(), keyword()) :: {:ok, non_neg_integer()} | error()
+  def register_commit_hook(conn, pid, opts \\ []) when is_pid(pid) do
+    register_tagged(opts, &XqliteNIF.register_commit_hook(conn, pid, &1))
+  end
+
+  @doc "Unregisters a commit subscriber by handle, as `unregister_busy_observer/2` does."
+  @spec unregister_commit_hook(conn(), non_neg_integer()) :: :ok | error()
+  def unregister_commit_hook(conn, handle) when is_integer(handle) and handle >= 0 do
+    XqliteNIF.unregister_commit_hook(conn, min(handle, @largest_hook_handle))
+  end
+
+  @doc """
+  Registers a subscriber to the rollbacks of the connection.
+
+  Each rollback of a transaction, once it is done, sends
+
+      {:xqlite_rollback, %{tag: tag}}
+
+  to `pid`: one by `rollback/1`, one SQLite performs itself (`INSERT OR ROLLBACK`, a cancelled
+  write) and one by a close inside an open transaction. `rollback_to_savepoint/2`, and a
+  `commit/1` that fails and leaves its transaction open, send nothing.
+
+  The option `:tag` (atom, default `nil`) is the `:tag` of each message, see `t:hook_message/0`.
+  Returns `{:ok, handle}`, the handle for `unregister_rollback_hook/2`, or `{:error, reason}`.
+  `XqliteNIF.register_rollback_hook/3` says in detail when SQLite calls the hook.
+  """
+  @spec register_rollback_hook(conn(), pid(), keyword()) :: {:ok, non_neg_integer()} | error()
+  def register_rollback_hook(conn, pid, opts \\ []) when is_pid(pid) do
+    register_tagged(opts, &XqliteNIF.register_rollback_hook(conn, pid, &1))
+  end
+
+  @doc "Unregisters a rollback subscriber by handle, as `unregister_busy_observer/2` does."
+  @spec unregister_rollback_hook(conn(), non_neg_integer()) :: :ok | error()
+  def unregister_rollback_hook(conn, handle) when is_integer(handle) and handle >= 0 do
+    XqliteNIF.unregister_rollback_hook(conn, min(handle, @largest_hook_handle))
+  end
+
+  @doc """
+  Registers a subscriber to SQLite's log, which all connections of the VM share.
+
+  Each line that SQLite logs, such as a warning no call answers as an error, sends
+
+      {:xqlite_log, %{code: code, message: message, tag: tag}}
+
+  to `pid`. `code` is SQLite's extended result code, and `message` the bytes SQLite wrote, UTF-8
+  or not.
+
+  The option `:tag` (atom, default `nil`) is the `:tag` of each message, see `t:hook_message/0`.
+  Returns `{:ok, handle}`, the handle for `unregister_log_hook/1`, or `{:error, reason}`.
+  `XqliteNIF.register_log_hook/2` says in detail what SQLite logs.
+  """
+  @spec register_log_hook(pid(), keyword()) :: {:ok, non_neg_integer()} | error()
+  def register_log_hook(pid, opts \\ []) when is_pid(pid) do
+    register_tagged(opts, &XqliteNIF.register_log_hook(pid, &1))
+  end
+
+  @doc "Unregisters a log subscriber by handle; an unknown handle, of any size, is a no-op."
+  @spec unregister_log_hook(non_neg_integer()) :: :ok | error()
+  def unregister_log_hook(handle) when is_integer(handle) and handle >= 0 do
+    XqliteNIF.unregister_log_hook(min(handle, @largest_hook_handle))
   end
 
   @doc """
@@ -3418,7 +3586,7 @@ defmodule Xqlite do
   statement mid-run does not stop it. A `commit/1` that fails on a deferred
   foreign key or a lock, and a constraint error under the default `ABORT`,
   roll nothing back, so neither sends `{:xqlite_rollback, %{tag: _}}` to
-  `XqliteNIF.register_rollback_hook/3` subscribers; a rollback SQLite
+  `register_rollback_hook/3` subscribers; a rollback SQLite
   performs itself (`INSERT OR ROLLBACK`, a cancelled write, a close, an autocommit write
   whose own commit fails as its statement or blob ends) sends it without
   passing through here. The rows a `RETURNING` write hands out describe changes
@@ -3500,7 +3668,7 @@ defmodule Xqlite do
   `[:xqlite, :savepoint, :rollback_to]`.
 
   Note: this does NOT invoke SQLite's `rollback_hook` — that fires only
-  for outer-transaction rollbacks. Use `XqliteNIF.register_rollback_hook/3` for
+  for outer-transaction rollbacks. Use `register_rollback_hook/3` for
   outer rollback observability; this telemetry event is what's
   available for partial-rollback observability.
   """

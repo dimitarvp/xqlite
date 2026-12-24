@@ -1339,7 +1339,7 @@ defmodule XqliteNIF do
   `RESERVED+`) the policy decides whether to retry or surface
   `SQLITE_BUSY` to the caller. The policy is single-slot by design —
   a retry decision cannot compose. For OBSERVING contention, register
-  any number of subscribers with `register_busy_observer/3`.
+  any number of subscribers with `Xqlite.register_busy_observer/3`.
 
     * `max_retries` — stop after this many retries and let the caller
       see `SQLITE_BUSY`.
@@ -2344,7 +2344,7 @@ defmodule XqliteNIF do
 
   Changes for a table that the target's `main` database lacks, that has fewer columns
   there, or whose primary key is laid out differently there are skipped under every
-  strategy, and the apply still answers `:ok`; only `register_log_hook/2` subscribers hear
+  strategy, and the apply still answers `:ok`; only `Xqlite.register_log_hook/2` subscribers hear
   of it. The Known limitations guide says more, also on a target table with no primary key.
 
   A changeset that would leave the connection holding a foreign-key violation,

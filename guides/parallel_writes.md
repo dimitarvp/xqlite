@@ -281,12 +281,13 @@ on the connection, which owns it, until someone commits or rolls it back.
 
 ### Observers and telemetry
 
-`Xqlite.register_busy_observer/2` sends `{:xqlite_busy, retries, elapsed_ms}`
-to the observer once per retry of a waiting call, from that call's
-`busy_delay/4`: `retries` counts the call's busy answers before this one,
-and `elapsed_ms` the time since its first. A raw call that answers busy
-without waiting sends nothing. `Xqlite.Telemetry.bridge(conn, hooks: [:busy])`
-turns those messages into `[:xqlite, :hook, :busy]` events. The telemetry
+`Xqlite.register_busy_observer/3` sends
+`{:xqlite_busy, %{retries: _, elapsed_ms: _, tag: _}}` to the observer once
+per retry of a waiting call, from that call's `busy_delay/4`: `:retries`
+counts the call's busy answers before this one, `:elapsed_ms` is the time
+since its first, and `:tag` is the atom given at the registration or `nil`. A
+raw call that answers busy without waiting sends nothing.
+`Xqlite.Telemetry.bridge(conn, hooks: [:busy])` turns those messages into `[:xqlite, :hook, :busy]` events. The telemetry
 span of a call that waited includes the wait in its duration, and a busy
 answer it finally gave up with is its error reason.
 
