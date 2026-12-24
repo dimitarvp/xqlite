@@ -16,8 +16,8 @@ the library's own functions too. Denying `:pragma` stops `Xqlite.Pragma`,
 `Xqlite.get_busy_timeout/1` and the schema functions that read PRAGMAs, all
 but the three reads the [Security](security.md) guide lists:
 `Xqlite.Pragma.get(conn, :journal_mode)` and `Xqlite.schema_columns/2`, for
-example, answer `{:error, {:authorization_denied, 23, _}}`. Denying
-`:attach` stops `Xqlite.deserialize/4` with the same error.
+example, answer `{:error, {:authorization_denied, %{code: 23, message: _}}}`.
+Denying `:attach` stops `Xqlite.deserialize/4` with the same error.
 
 ### Through ATTACH
 
@@ -52,8 +52,8 @@ opener's memory flag still keeps a plain path in memory.
 
 **What to do.** Deny `:attach` with `Xqlite.set_authorizer/2`. SQLite asks
 the authorizer about its own `ATTACH` too, so the statement answers
-`{:error, {:authorization_denied, 23, _}}` and writes nothing. Denying
-`:pragma` does not stop it.
+`{:error, {:authorization_denied, %{code: 23, message: _}}}` and writes
+nothing. Denying `:pragma` does not stop it.
 
 ### Through `PRAGMA query_only = 0` and a journal-mode change
 
@@ -200,7 +200,8 @@ inside, write it again once the transaction has ended.
 - [A write cancelled while it runs rolls back the whole transaction](gotchas.md#a-write-cancelled-while-it-runs-rolls-back-the-whole-transaction):
   SQLite's own rule; a `BEGIN` you issued goes with it.
 - [A write stopped by the `:length` limit can roll back the whole transaction](gotchas.md#a-write-stopped-by-the-length-limit-can-roll-back-the-whole-transaction):
-  SQLite's own rule; ask `Xqlite.autocommit/1` after `{:error, {:too_big, 18, _}}`.
+  SQLite's own rule; ask `Xqlite.autocommit/1` after
+  `{:error, {:too_big, %{code: 18, message: _}}}`.
 - [Cancel tokens are single-use](gotchas.md#cancel-tokens-are-single-use):
   create a fresh token per operation.
 - [`PRAGMA busy_timeout` read in SQL answers 0](gotchas.md#pragma-busy_timeout-read-in-sql-answers-0):
@@ -294,16 +295,17 @@ inside, write it again once the transaction has ended.
   `ALTER COLUMN … SET NOT NULL` on the table it writes. Any of them, a read of
   another table included, stops `ALTER TABLE … DROP COLUMN`. After a
   `DROP COLUMN` that a write stopped, every statement on the connection that uses
-  a table answers `{:error, {:schema_changed, 17, _}}`, or another error of the
-  table without that column, until the write ends; the database itself is
-  unchanged. These are SQLite's own rules and no wait helps: finish, reset or close
-  the handle first, then change the schema.
+  a table answers `{:error, {:schema_changed, %{code: 17, message: _}}}`, or
+  another error of the table without that column, until the write ends; the
+  database itself is unchanged. These are SQLite's own rules and no wait
+  helps: finish, reset or close the handle first, then change the schema.
 - After a `ROLLBACK`, or a `ROLLBACK TO`, that undid a schema change, finalize or
   reset the connection's statements and close its streams before the next
   `CREATE INDEX`. A statement still reading a table that the rollback took away
-  should end with `{:error, {:sqlite_failure, 4, 516, _}}`. A `CREATE INDEX` on
-  the same connection, on any table, takes that mark off it. If the statement
-  then opens its table again, as a join inside a recursive query does for each
+  should end with
+  `{:error, {:sqlite_failure, %{code: 4, extended_code: 516, message: _}}}`. A
+  `CREATE INDEX` on the same connection, on any table, takes that mark off it.
+  If the statement then opens its table again, as a join inside a recursive query does for each
   row, it reads whatever now lies in the lost table's place: it hands back the
   rows of a table created since, with no error, or answers code 11, a malformed
   database, when there is none. It is SQLite's own behaviour: a `CREATE INDEX`
@@ -320,16 +322,17 @@ inside, write it again once the transaction has ended.
   schemas, makes any statement that needs the schema answer SQLite's own
   error until the limit is raised: SQLite reads a schema under the
   caller's limit. A load (`Xqlite.deserialize/4`) on a connection whose
-  schema SQLite has not read yet answers `{:error, {:sqlite_failure, 11,
-  11, _}}` under such a limit and replaces nothing. On any other connection
+  schema SQLite has not read yet answers `{:error, {:sqlite_failure,
+  %{code: 11, extended_code: 11, message: _}}}` under such a limit and
+  replaces nothing. On any other connection
   the load can answer `:ok`, but it drops the schemas SQLite had read, and
   SQLite reads them again at your next statement that needs one, under your
   limit. That statement then answers the same error; raise the limit, and
   it reads the loaded tables.
 - Inside a transaction, a `CREATE TRIGGER` that passes the `:schema` limit
-  answers `{:error, {:sqlite_failure, 4, 4, _}}`, yet a `COMMIT` after it
-  stores the trigger, which fires once the limit is raised. Only a rollback
-  removes it: call `Xqlite.rollback/1`, or `Xqlite.rollback_to_savepoint/2`
+  answers `{:error, {:sqlite_failure, %{code: 4, extended_code: 4, message: _}}}`,
+  yet a `COMMIT` after it stores the trigger, which fires once the limit is
+  raised. Only a rollback removes it: call `Xqlite.rollback/1`, or `Xqlite.rollback_to_savepoint/2`
   with a savepoint made before the statement. SQLite checks this limit when
   it loads the new object, after the statement wrote it to `sqlite_schema`,
   and it keeps no statement journal for this one statement, so nothing undoes
@@ -355,6 +358,6 @@ inside, write it again once the transaction has ended.
   says.
 - The authorizer decides on the action kind alone and can only deny, and a deny
   of `:function` answers an error with SQLite's code 1, not
-  `{:authorization_denied, _, _}`: see
+  `:authorization_denied`: see
   [Restricting untrusted SQL](security.md#restricting-untrusted-sql-the-authorizer)
   in the Security guide.

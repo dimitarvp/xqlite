@@ -168,6 +168,14 @@ defmodule Xqlite do
   @typedoc """
   Every reason an xqlite call can fail with.
 
+  A reason is an atom or a pair `{tag, payload}`, and a payload with several
+  facts is a map whose keys name them. `:code` is SQLite's result code, in its
+  extended form where SQLite has one; `:sqlite_failure`, an error this library
+  does not classify, has the primary code there and the extended one in
+  `:extended_code`. `:message` is for people to read: SQLite's own text, at times
+  with this library's words around it, or this library's where SQLite gave none
+  (`nil` in a `:sqlite_failure` of `connection_stats/1`).
+
   Four of them name a database object: `:no_such_table`, `:no_such_index`,
   `:table_exists` and `:index_exists` carry the name SQLite itself printed,
   not the sentence around it. SQLite writes that name in two ways and the
@@ -210,8 +218,8 @@ defmodule Xqlite do
   value `{:db_name, second}`) and `:invalid_utf8` (a
   binary whose bytes are not UTF-8, in the argument or in a `:db_name`).
 
-  `:cannot_execute_pragma` carries the name of the PRAGMA — the name alone,
-  never the statement built around it — and why it could not run. A PRAGMA
+  `:cannot_execute_pragma` carries in `:pragma` the name of the PRAGMA — the name alone,
+  never the statement built around it — and in `:message` why it could not run. A PRAGMA
   that meets a lock answers `:database_busy` or `:database_locked` instead, as
   any statement does, so `open/2` applying its options, `Xqlite.Pragma.get/2`
   and `Xqlite.Pragma.put/3` wait for a busy database as the busy timeout or
@@ -265,9 +273,8 @@ defmodule Xqlite do
   `Xqlite.put_limit/3` sets; every function judges every value against it
   before it binds anything, so the rejection binds nothing. `:too_big` is the
   other side of the same limit: SQLite met it while it ran — a row it was
-  building, a concatenation, a column read — and it carries the code SQLite
-  gave, the way `:read_only_database` does. SQLite defines no extended code
-  for this result today, so that code is the plain one.
+  building, a concatenation, a column read. SQLite defines no extended code
+  for this result today, so its `:code` is the plain one, 18.
 
   `:invalid_limit_category` is an atom naming none of the sixteen limits
   `Xqlite.get_limit/2` takes, and `:invalid_limit_value` a limit value outside
@@ -302,7 +309,7 @@ defmodule Xqlite do
   an authorizer on the connection; the schema readers answer it for a stored name, `:column`
   being its `PRAGMA table_xinfo` place. A statement the authorizer denies, such as
   a `SELECT` of that column under a deny of `:read` or `:select`, answers
-  `{:authorization_denied, 23, message}` first.
+  `{:authorization_denied, %{code: 23, message: message}}` first.
   `:columns_changed` is a statement whose result columns changed between the
   read of its names and its first step, because a schema change — by another
   connection, or for a stream by its own between the open and the first
@@ -571,7 +578,8 @@ defmodule Xqlite do
   and a URI with `mode=memory`, keep the connection read-only only through
   `PRAGMA query_only = 1`, with the limits `open_readonly/1` states. While the
   cache's writer holds an uncommitted schema change, `query_only` cannot be set:
-  the open returns `{:error, {:cannot_open_database, uri, 262, _}}` until the writer commits.
+  the open returns `{:error, {:cannot_open_database, %{path: uri, code: 262, message: _}}}`
+  until the writer commits.
 
   No other PRAGMAs are applied; read-only databases can't persist most settings.
   """
@@ -596,7 +604,7 @@ defmodule Xqlite do
 
   Fails with a structured error if the file does not exist — read-only
   opens never create. Writes to the connection's own database fail with
-  `{:error, {:read_only_database, extended_code, message}}`. A database it
+  `{:error, {:read_only_database, %{code: code, message: message}}}`. A database it
   attaches is not covered: an `ATTACH` of a shared cache another connection
   holds read-write can be written, and so can a file `open_in_memory_readonly/1`
   attaches with `mode=rw` or `mode=rwc`, which also creates it — see the
@@ -608,8 +616,8 @@ defmodule Xqlite do
   the connection can turn it off, and a `journal_mode` change
   passes it, so keep untrusted SQL out with `set_authorizer/2`. While the shared
   cache's writer holds an uncommitted schema change, `query_only` cannot be set:
-  the open returns `{:error, {:cannot_open_database, path, 262, _}}` until the writer commits.
-  Otherwise no PRAGMAs are applied, and TEMP tables can still be created.
+  the open returns `{:error, {:cannot_open_database, %{path: path, code: 262, message: _}}}`
+  until the writer commits. Otherwise no PRAGMAs are applied, and TEMP tables can still be created.
 
   Emits `[:xqlite, :open, :start | :stop]` telemetry with mode
   `:readonly`.
@@ -1461,7 +1469,7 @@ defmodule Xqlite do
 
   SQLite makes every change of a `RETURNING` write before it hands back the
   first row, so a row that cannot be read (TEXT that is not valid UTF-8,
-  `{:error, {:utf8_error, column, message}}`) leaves the write in place:
+  `{:error, {:utf8_error, %{column: column, message: message}}}`) leaves the write in place:
   committed in autocommit mode, unless that commit fails, when SQLite rolls the
   write back and the call answers the commit's error instead; pending inside a
   transaction, where `rollback/1` undoes it.
@@ -1497,7 +1505,7 @@ defmodule Xqlite do
   `WITH s(a, b) AS (SELECT * FROM t) SELECT * FROM s`. An authorizer on the
   connection (`set_authorizer/2`) changes
   neither answer, except that a statement it denies answers
-  `{:error, {:authorization_denied, 23, message}}` at prepare, as a deny of
+  `{:error, {:authorization_denied, %{code: 23, message: message}}}` at prepare, as a deny of
   `:read` or `:select` does for a `SELECT` of such a column, that CTE
   included. When
   another connection changes the table between the read and the first step,
@@ -2080,7 +2088,8 @@ defmodule Xqlite do
   `{:error, {:sql_input_error, %{sql: _, offset: _, code: _, message: _}}}`,
   carrying the byte offset SQLite reports — the same shape `query/3`
   returns for the same SQL. SQL that ends before its statement does, such as `SELECT 1 +`,
-  returns `{:error, {:sqlite_failure, 1, 1, "incomplete input"}}`: SQLite gives no offset.
+  returns `{:error, {:sqlite_failure, %{code: 1, extended_code: 1, message: "incomplete input"}}}`:
+  SQLite gives no offset.
 
   A result column name that is not UTF-8 answers
   `{:error, {:column_name_not_utf8, %{column: index, name: bytes}}}` and
@@ -2191,7 +2200,7 @@ defmodule Xqlite do
 
   A value SQLite hands back that cannot be read — a TEXT column holding
   bytes that are not valid UTF-8 — is reported as
-  `{:error, {:utf8_error, column, detail}}` for a row SQLite has already
+  `{:error, {:utf8_error, %{column: column, message: message}}}` for a row SQLite has already
   stepped past, so that row is never delivered. `step/1` reports it at once;
   `multi_step/2` and its `:cancel_tokens` form deliver the rows they read
   before it in the same batch first, with `done: false`, and hold the error
@@ -2207,10 +2216,10 @@ defmodule Xqlite do
 
   A `sqlite3_step` that fails outright is a different thing: a locked
   database, an I/O error, a runtime error in the SQL such as
-  `abs(-9223372036854775808)` (`{:error, {:sqlite_failure, _, _, _}}`), or a
-  trigger's `RAISE` (`{:error, {:constraint_violation, :constraint_trigger,
-  _}}`). No row was stepped past, so nothing is held back: the error is
-  answered at once and `multi_step/2` discards the rows of the batch it
+  `abs(-9223372036854775808)` (`{:error, {:sqlite_failure, %{code: 1, extended_code: 1,
+  message: "integer overflow"}}}`), or a trigger's `RAISE` (`{:error, {:constraint_violation,
+  %{kind: :constraint_trigger, …}}}`). No row was stepped past, so nothing is held back:
+  the error is answered at once and `multi_step/2` discards the rows of the batch it
   lands in, exactly as a cancellation does. A result set that fails part-way
   therefore hands back no rows at all through `multi_step/2`, while `step/1`
   and `stream/4` deliver the rows read before the failure. The statement is
@@ -2263,7 +2272,7 @@ defmodule Xqlite do
 
   A value SQLite hands back that cannot be read — a TEXT column holding
   bytes that are not valid UTF-8 — is reported as
-  `{:error, {:utf8_error, column, detail}}` for a row SQLite has already
+  `{:error, {:utf8_error, %{column: column, message: message}}}` for a row SQLite has already
   stepped past, so that row is never delivered. `step/1` reports it at once;
   `multi_step/2` and its `:cancel_tokens` form deliver the rows they read
   before it in the same batch first, with `done: false`, and hold the error
@@ -2279,10 +2288,10 @@ defmodule Xqlite do
 
   A `sqlite3_step` that fails outright is a different thing: a locked
   database, an I/O error, a runtime error in the SQL such as
-  `abs(-9223372036854775808)` (`{:error, {:sqlite_failure, _, _, _}}`), or a
-  trigger's `RAISE` (`{:error, {:constraint_violation, :constraint_trigger,
-  _}}`). No row was stepped past, so nothing is held back: the error is
-  answered at once and `multi_step/2` discards the rows of the batch it
+  `abs(-9223372036854775808)` (`{:error, {:sqlite_failure, %{code: 1, extended_code: 1,
+  message: "integer overflow"}}}`), or a trigger's `RAISE` (`{:error, {:constraint_violation,
+  %{kind: :constraint_trigger, …}}}`). No row was stepped past, so nothing is held back:
+  the error is answered at once and `multi_step/2` discards the rows of the batch it
   lands in, exactly as a cancellation does. A result set that fails part-way
   therefore hands back no rows at all through `multi_step/2`, while `step/1`
   and `stream/4` deliver the rows read before the failure. The statement is
@@ -2419,9 +2428,9 @@ defmodule Xqlite do
   answer `{:error, :no_pages}` and write nothing. A `:pragma` deny does not
   stop the call: the `PRAGMA page_count` it runs is its own.
 
-  `{:error, {:sqlite_failure, 7, 7, _}}`, SQLite's code for running out of memory, is the
-  answer whenever SQLite gives neither an image nor an error code for a schema that has
-  pages: memory ran out, or SQLite could not read one of the pages.
+  `{:error, {:sqlite_failure, %{code: 7, extended_code: 7, message: _}}}`, SQLite's code for
+  running out of memory, is the answer whenever SQLite gives neither an image nor an error
+  code for a schema that has pages: memory ran out, or SQLite could not read one of the pages.
   """
   @spec serialize(conn(), String.t()) :: {:ok, binary()} | error()
   def serialize(conn, schema \\ "main") when is_binary(schema) do
@@ -2489,8 +2498,8 @@ defmodule Xqlite do
   SQLite cannot load an image into `"temp"`: that name, in any ASCII case,
   returns `{:error, {:invalid_schema_name, schema}}` before the image is judged.
   While `set_authorizer/2` denies `:attach`, a load that passes these checks answers
-  `{:error, {:authorization_denied, 23, _}}` and replaces nothing: SQLite prepares an
-  `ATTACH` inside `sqlite3_deserialize`, and your deny list judges it.
+  `{:error, {:authorization_denied, %{code: 23, message: _}}}` and replaces nothing: SQLite prepares
+  an `ATTACH` inside `sqlite3_deserialize`, and your deny list judges it.
   The `:read_only` option (default `false`) marks the deserialized image as read-only.
   Options given in `schema`'s place load the image into `"main"`.
   """
@@ -2536,8 +2545,8 @@ defmodule Xqlite do
 
   A destination SQLite cannot open, or a name it gives no file for — `""`,
   `":memory:"` or another in-memory name — answers
-  `{:error, {:cannot_open_database, dest_path, code, message}}` and writes
-  nothing.
+  `{:error, {:cannot_open_database, %{path: dest_path, code: code, message: message}}}` and
+  writes nothing.
 
   A copy that answers an error leaves an existing destination as it was and
   a new one as an empty file, which `restore/3` rejects with `:no_pages`. A
@@ -2584,8 +2593,8 @@ defmodule Xqlite do
 
   The file is opened read-only and never created. A path that names no
   database file — a missing one, `""`, `":memory:"` or another in-memory
-  name — answers `{:error, {:cannot_open_database, src_path, code, message}}`
-  and changes nothing. A WAL-mode source keeps the `-wal` and `-shm` files
+  name — answers `{:error, {:cannot_open_database, %{path: src_path, code: code,
+  message: message}}}` and changes nothing. A WAL-mode source keeps the `-wal` and `-shm` files
   the read-only open creates beside it. The copy ends with SQLite dropping
   every cached schema of the connection, and a running statement may read a
   table definition on every row, so a statement or stream still running on
@@ -2744,11 +2753,12 @@ defmodule Xqlite do
   @doc """
   Runs `PRAGMA optimize`, which lets SQLite analyze the tables whose statistics the planner
   would use, in attached databases too, answering `:ok`; `query/4` runs it with a mask. A
-  `:pragma` deny answers `{:error, {:authorization_denied, code, message}}`.
+  `:pragma` deny answers `{:error, {:authorization_denied, %{code: 23, message: message}}}`.
   So does a deny of `:transaction` where the call takes the write lock (below) and, when SQLite
   finds a table to analyze, of an action its `ANALYZE` needs: `:analyze`, `:read`, `:select`;
   `:insert`, `:update`, `:create_table` while the database has no `sqlite_stat1` table; `:delete`
-  once it has one. A `:function` deny then answers `{:error, {:sqlite_failure, 1, 1, message}}`.
+  once it has one. A `:function` deny then answers
+  `{:error, {:sqlite_failure, %{code: 1, extended_code: 1, message: message}}}`.
 
   In autocommit, on a connection that can write, it takes the write lock of every attached
   database first, not only main's (a file attached with `mode=ro` gets only a read lock), even
@@ -2758,12 +2768,12 @@ defmodule Xqlite do
   a statement, stream or blob of the connection mid-run answers `{:error, :statement_mid_run}`.
   A schema `deserialize/4` loaded with `read_only: true` counts as writable, since SQLite's
   `sqlite3_db_readonly` answers 0 for it: the call takes that path there, answering
-  `{:error, {:read_only_database, _, _}}` when SQLite refuses the write and
+  `{:error, {:read_only_database, %{code: 8, message: _}}}` when SQLite refuses the write and
   `{:error, :statement_mid_run}` beside a running statement. Inside a transaction you opened,
   and on a read-only connection or one with `query_only` on, it runs the PRAGMA alone; open
   the transaction with `begin(conn, :immediate)` to take the lock first. On a connection that
-  cannot write, the PRAGMA answers `{:error, {:read_only_database, _, _}}` while SQLite finds
-  a table to analyze, and `:ok` once none is left.
+  cannot write, the PRAGMA answers `{:error, {:read_only_database, %{code: 8, message: _}}}`
+  while SQLite finds a table to analyze, and `:ok` once none is left.
   """
   @spec optimize(conn()) :: :ok | error()
   def optimize(conn), do: retry_busy(conn, fn -> XqliteNIF.optimize(conn) end)
@@ -2771,7 +2781,7 @@ defmodule Xqlite do
   @doc """
   Runs `PRAGMA shrink_memory`, which frees the cache memory the connection
   can give back, and answers `:ok`. A `:pragma` deny, the only deny that stops it, answers
-  `{:error, {:authorization_denied, 23, message}}`.
+  `{:error, {:authorization_denied, %{code: 23, message: message}}}`.
   """
   @spec shrink_memory(conn()) :: :ok | error()
   def shrink_memory(conn), do: exec(conn, "PRAGMA shrink_memory")
@@ -2968,8 +2978,8 @@ defmodule Xqlite do
   SQLite consults an authorizer callback while *preparing* every statement.
   This installs one that denies a fixed set of action kinds: if a statement
   attempts any denied action, preparation fails and the call returns
-  `{:error, {:authorization_denied, extended_code, message}}` (the extended
-  code is SQLite's `SQLITE_AUTH` family). Everything else is allowed.
+  `{:error, {:authorization_denied, %{code: 23, message: message}}}` (23 is
+  SQLite's `SQLITE_AUTH`). Everything else is allowed.
 
   `denied_actions` is a list of action-kind atoms. The set mirrors SQLite's
   authorizer action codes — `:select`, `:read`, `:insert`, `:update`,
@@ -3004,8 +3014,9 @@ defmodule Xqlite do
       as an error in the statement, not as `SQLITE_AUTH`. Under a deny of `:function`, a statement
       calling one answers `{:error, {:sql_input_error, %{code: 1, ...}}}`, and where SQLite calls
       its own (`ANALYZE`, `VACUUM`, `optimize/1` when it runs an `ANALYZE`, a `CREATE VIRTUAL
-      TABLE` whose module calls one) the answer is `{:error, {:sqlite_failure, 1, 1, message}}`;
-      xqlite reads no message text, so it cannot answer `{:authorization_denied, _, _}` there.
+      TABLE` whose module calls one) the answer is `{:error, {:sqlite_failure, %{code: 1,
+      extended_code: 1, message: message}}}`; xqlite reads no message text, so it cannot answer
+      `:authorization_denied` there.
       A function in a column's `DEFAULT` counts, `CURRENT_TIMESTAMP` included: the `CREATE TABLE`
       that declares it answers the first of the two, an `INSERT` that takes the default the second.
 
@@ -3015,7 +3026,7 @@ defmodule Xqlite do
   and the raw `XqliteNIF.get_pragma/2` and `XqliteNIF.set_pragma/3` run `PRAGMA` statements, which
   SQLite authorizes as the `:pragma` action; the schema-introspection helpers
   lean on PRAGMAs too. Denying `:pragma` therefore makes all of them fail with
-  `{:error, {:authorization_denied, _, _}}`. Deny it only when you intend to lock
+  `{:error, {:authorization_denied, %{code: 23, message: _}}}`. Deny it only when you intend to lock
   those paths out as well.
   `optimize/1` is stopped by more kinds than `:pragma`, since its `ANALYZE` is authorized too (its
   doc lists them); an `:attach` deny also stops `VACUUM`, which attaches a temporary database,
@@ -3543,20 +3554,20 @@ defmodule Xqlite do
   (`:value_too_large`) and every value SQLite reads or builds (`:too_big`).
 
   `:schema` bounds the tables, indexes, views and triggers of one database,
-  `sqlite_schema` itself included: a `CREATE` past it answers `{:error,
-  {:sqlite_failure, 4, 4, message}}`, and so does every later read of a table
+  `sqlite_schema` itself included: a `CREATE` past it answers `{:error, {:sqlite_failure,
+  %{code: 4, extended_code: 4, message: message}}}`, and so does every later read of a table
   while the stored schema is past it (code 1 at a limit of 0), until the limit
   is raised.
 
   `:trigger_steps` bounds the statements in one trigger: a longer `CREATE
-  TRIGGER` answers `{:error, {:sqlite_failure, 1, 1, message}}`, and a longer
-  trigger already stored makes SQLite answer code 11, a malformed schema, when
-  it next loads the schema, until the limit is raised.
+  TRIGGER` answers `{:error, {:sqlite_failure, %{code: 1, extended_code: 1,
+  message: message}}}`, and a longer trigger already stored makes SQLite answer code 11, a
+  malformed schema, when it next loads the schema, until the limit is raised.
 
   `:ctes` bounds the common table expressions in one statement, and SQLite
   counts the statement's other tables with them: a statement that reads a CTE
-  and reaches the limit answers `{:error, {:sqlite_failure, 1, 1, message}}`,
-  so 1 rejects every read of a CTE, and 0 turns the check off.
+  and reaches the limit answers `{:error, {:sqlite_failure, %{code: 1, extended_code: 1,
+  message: message}}}`, so 1 rejects every read of a CTE, and 0 turns the check off.
 
   ## Examples
 

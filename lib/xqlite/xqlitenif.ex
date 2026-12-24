@@ -40,8 +40,8 @@ defmodule XqliteNIF do
 
   **Error handling:**
   Most functions return `{:ok, value}` or `:ok` on success, and
-  `{:error, reason_tuple}` on failure. The `reason_tuple` provides structured
-  error information (e.g., `{:sqlite_failure, code, extended_code, message}`).
+  `{:error, reason}` on failure, such as `{:error, {:sqlite_failure, %{code: code,
+  extended_code: extended_code, message: message}}}`; `t:Xqlite.error_reason/0` lists the reasons.
 
   A term of the wrong TYPE raises where it is met: `ArgumentError` on a raw
   stub here, from the native argument decoding, and `FunctionClauseError` at
@@ -147,15 +147,16 @@ defmodule XqliteNIF do
 
   The database must already exist — SQLite will not create it.
   Write operations (INSERT, UPDATE, DELETE, CREATE TABLE, etc.) on its own
-  database will fail with `{:error, {:read_only_database, extended_code,
-  message}}`; a database it attaches is not covered, as
+  database will fail with `{:error, {:read_only_database, %{code: code,
+  message: message}}}`; a database it attaches is not covered, as
   `Xqlite.open_readonly/1` describes.
 
   Uses `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX | SQLITE_OPEN_URI` flags,
   and sets `PRAGMA query_only = 1` when SQLite still reports the database
   writable after the open, as `Xqlite.open_readonly/1` describes. While a shared
   cache's writer holds an uncommitted schema change, `query_only` cannot be set:
-  the open returns `{:error, {:cannot_open_database, path, 262, _}}` until the writer commits.
+  the open returns `{:error, {:cannot_open_database, %{path: path, code: 262, message: _}}}`
+  until the writer commits.
 
   Returns `{:ok, conn_resource}` on success or `{:error, reason}` on failure.
   """
@@ -175,7 +176,8 @@ defmodule XqliteNIF do
   and sets `PRAGMA query_only = 1` when SQLite still reports the database
   writable after the open, as `Xqlite.open_readonly/1` describes. While a shared
   cache's writer holds an uncommitted schema change, `query_only` cannot be set:
-  the open returns `{:error, {:cannot_open_database, uri, 262, _}}` until the writer commits.
+  the open returns `{:error, {:cannot_open_database, %{path: uri, code: 262, message: _}}}`
+  until the writer commits.
 
   Returns `{:ok, conn_resource}` on success or `{:error, reason}` on failure.
   """
@@ -221,7 +223,7 @@ defmodule XqliteNIF do
 
   SQLite makes every change of a `RETURNING` write before it hands back the
   first row. A row this library cannot read, TEXT that is not valid UTF-8,
-  answers `{:error, {:utf8_error, column, message}}` with no rows, and the
+  answers `{:error, {:utf8_error, %{column: column, message: message}}}` with no rows, and the
   write stays: committed in autocommit mode, or pending inside a transaction,
   where `rollback/1` undoes it; `Xqlite.query/4` says what a failed commit answers.
 
@@ -234,7 +236,7 @@ defmodule XqliteNIF do
   Column names are read before anything is bound or run: one that is not
   UTF-8 answers `{:error, {:column_name_not_utf8, %{column: index, name: bytes}}}`
   (a statement the authorizer denies answers
-  `{:error, {:authorization_denied, 23, message}}` first), and a table
+  `{:error, {:authorization_denied, %{code: 23, message: message}}}` first), and a table
   another connection changed before the first step answers
   `{:error, {:columns_changed, %{expected: names, live: names}}}` after that
   step, a write in it having run (and committed, in autocommit mode); see `Xqlite.query/4`.
@@ -754,7 +756,8 @@ defmodule XqliteNIF do
   number, returns `{:error, {:invalid_pragma_value, %{pragma: :busy_timeout, value: value}}}`
   with the wait kept, and `foreign_keys` written inside a transaction, which SQLite would
   ignore, returns `{:error, :transaction_in_progress}`. `nil` is written as `NULL`, which
-  SQLite's PRAGMA grammar does not take: `{:error, {:cannot_execute_pragma, name, _}}`.
+  SQLite's PRAGMA grammar does not take:
+  `{:error, {:cannot_execute_pragma, %{pragma: name, message: _}}}`.
   Any other value is formatted and handed to SQLite, which parses what it can
   of it and reports success even when it stored its own fallback instead. `Xqlite.Pragma.put/4`
   checks the value against the PRAGMA's definition first and rejects what it
@@ -991,14 +994,16 @@ defmodule XqliteNIF do
       or `nil` when the REFERENCES clause names none. SQLite then uses the parent's
       primary key (`schema_columns/2` gives it in `primary_key_index` order), and a parent
       without one of that many columns makes every write the key checks answer
-      `{:error, {:sqlite_failure, 1, 1, _}}`, SQLite's "foreign key mismatch".
+      `{:error, {:sqlite_failure, %{code: 1, extended_code: 1, message: _}}}`, SQLite's
+      "foreign key mismatch".
     - `:on_update` (atom): Action on update (e.g., `:cascade`, `:set_null`).
     - `:on_delete` (atom): Action on delete (e.g., `:restrict`, `:no_action`).
     - `:match_clause` (atom): The `MATCH` clause type (e.g., `:none`, `:simple`).
   The first `:from_column` that is not UTF-8 answers `{:error, {:column_name_not_utf8,
   %{column: place, name: bytes}}}`, `place` being its `schema_columns/2` column ID, and
-  a `:target_table` or `:to_column` that is not UTF-8 `{:error, {:utf8_error, _, _}}`. On a
-  table with no keys, a column name that is not UTF-8 answers as in `schema_columns/2`.
+  a `:target_table` or `:to_column` that is not UTF-8 `{:error, {:utf8_error, %{column: _,
+  message: _}}}`. On a table with no keys, a column name that is not UTF-8 answers as in
+  `schema_columns/2`.
   Returns `{:error, reason}` for other failures.
   """
   @spec schema_foreign_keys(conn :: Xqlite.conn(), table_name :: String.t()) ::
@@ -1444,7 +1449,7 @@ defmodule XqliteNIF do
   SQLite consults the authorizer while *preparing* every statement.
   `denied_actions` is a list of action-kind atoms (e.g. `[:delete,
   :drop_table]`); any statement whose action kind is in the list fails at
-  preparation with `{:error, {:authorization_denied, extended_code, message}}` (a denied
+  preparation with `{:error, {:authorization_denied, %{code: 23, message: message}}}` (a denied
   `:function` answers code 1 instead; see `Xqlite.set_authorizer/2`).
   Everything else is allowed. Granularity is the action kind only (table/column
   arguments are ignored) and the only disposition is deny.
@@ -1667,7 +1672,7 @@ defmodule XqliteNIF do
   syntax error is `{:sql_input_error, %{sql: _, offset: _, code: _, message:
   _}}` carrying the byte offset SQLite reports — no silent partial
   compilation. SQL that ends before its statement does, for which SQLite gives no
-  offset, is `{:sqlite_failure, 1, 1, "incomplete input"}`.
+  offset, is `{:sqlite_failure, %{code: 1, extended_code: 1, message: "incomplete input"}}`.
   Text after the first statement counts as a second statement
   when it holds anything but whitespace, comments and semicolons, and is
   never compiled, so a trailing comment, extra semicolons and
@@ -2138,11 +2143,11 @@ defmodule XqliteNIF do
   the load run against it; a statement or stream still running on any schema
   of the connection, or a blob open on one, makes the load answer
   `{:error, :statement_mid_run}` and replace nothing. While `set_authorizer/2` denies `:attach`,
-  a load that passes these checks answers `{:error, {:authorization_denied, 23, _}}`, for the
-  `ATTACH` SQLite prepares inside `sqlite3_deserialize`, and replaces nothing.
+  a load that passes these checks answers `{:error, {:authorization_denied, %{code: 23, message:
+  _}}}`, for the `ATTACH` SQLite prepares inside `sqlite3_deserialize`, and replaces nothing.
 
   When `read_only` is `true`, write operations on the schema fail with
-  `{:error, {:read_only_database, _, _}}`. When `false` it is writable and
+  `{:error, {:read_only_database, %{code: 8, message: _}}}`. When `false` it is writable and
   may grow as needed.
 
   Use `Xqlite.deserialize/4` for defaulted `schema`/`read_only`.
@@ -2281,9 +2286,9 @@ defmodule XqliteNIF do
   capture; only tables with a PRIMARY KEY are recorded, and no row whose key is
   NULL. A capture clears nothing, so a later one holds again each earlier change
   that still has a net effect, which conflicts on a replica that took an earlier
-  capture: `:abort` answers `{:error, {:sqlite_failure, 4, 4, _}}` and applies
-  nothing, or `:ok` when the later capture holds no such change, and `:omit` skips
-  the later update of a row shipped before. No strategy deletes a row inserted,
+  capture: `:abort` answers `{:error, {:sqlite_failure, %{code: 4, extended_code: 4,
+  message: _}}}` and applies nothing, or `:ok` when the later capture holds no such
+  change, and `:omit` skips the later update of a row shipped before. No strategy deletes a row inserted,
   shipped and then deleted, since no capture holds a row with no net change. To
   ship changes in rounds, start a new session after each capture
   (`session_delete/1`, `session_new/1`, `session_attach/2`); a write between the
@@ -2344,9 +2349,9 @@ defmodule XqliteNIF do
   A changeset that would leave the connection holding a foreign-key violation,
   its own or one the caller's open transaction holds, is rolled back whole under
   every strategy and answers `{:error, {:constraint_violation,
-  :constraint_foreign_key, details}}`: SQLite checks the keys once, after the last
-  change, so a conflict that stops `:abort` or `:replace` first answers
-  `{:error, {:sqlite_failure, 4, 4, _}}`. With the target's key checks off
+  %{kind: :constraint_foreign_key, …}}}`: SQLite checks the keys once, after the last
+  change, so a conflict that stops `:abort` or `:replace` first answers `{:error,
+  {:sqlite_failure, %{code: 4, extended_code: 4, message: _}}}`. With the target's key checks off
   (`Xqlite.disable_foreign_key_enforcement/1`, outside a transaction only) such a
   changeset commits. Every apply turns the connection's `defer_foreign_keys` off.
 
@@ -2359,7 +2364,8 @@ defmodule XqliteNIF do
   SQLite counts as a write while it is mid-run, answering `{:error, :statement_mid_run}`. A schema
   `Xqlite.deserialize/4` loaded with `read_only: true` counts as writable, since SQLite's
   `sqlite3_db_readonly` answers 0 for it: the apply answers
-  `{:error, {:read_only_database, 8, message}}` there, an empty changeset included.
+  `{:error, {:read_only_database, %{code: 8, message: message}}}` there, an empty changeset
+  included.
 
   A read of this connection mid-run does not stop the apply, but SQLite never waits for the lock
   once a transaction has read, so another connection's lock is then answered at once. The same
@@ -2453,8 +2459,8 @@ defmodule XqliteNIF do
   @doc """
   Returns the size of the blob in bytes, as SQLite fixed it at `blob_open/6` or
   the last `blob_reopen/2`. Once SQLite has ended the handle, every read, write,
-  size and reopen answers `{:error, {:sqlite_failure, 4, _, _}}` until
-  `blob_close/1`. It ends when a read, write or size call meets its changed row
+  size and reopen answers `{:error, {:sqlite_failure, %{code: 4, extended_code: _,
+  message: _}}}` until `blob_close/1`. It ends when a read, write or size call meets its changed row
   (that call answers the error too), when a reopen fails, and when a transaction
   or savepoint rolls back: a read-write handle ends even if it was opened
   before the `BEGIN` and wrote nothing, a read-only one only if the rollback undid

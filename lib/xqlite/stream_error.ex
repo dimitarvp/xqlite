@@ -11,7 +11,7 @@ defmodule Xqlite.StreamError do
   as a return value, so the default surfaces mid-fetch failures as this
   exception (mirroring how Ecto/DBConnection streams behave). The
   structured failure is preserved verbatim in `:reason` (an
-  `t:Xqlite.error_reason/0` term such as `{:utf8_error, column, detail}`)
+  `t:Xqlite.error_reason/0` term such as `{:utf8_error, %{column: column, message: message}}`)
   so callers can inspect it; `:message` is always a human-readable binary
   derived from that reason.
   """

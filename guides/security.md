@@ -118,9 +118,10 @@ loading on a connection that also runs untrusted SQL. See
 When you must run SQL you did not write — a reporting console, a
 user-supplied filter — install a deny-list authorizer. SQLite consults it
 while *preparing* every statement, before any row is touched, and xqlite
-turns a denied action into a structured `{:error, {:authorization_denied,
-extended_code, message}}`, except a denied `:function`, which SQLite reports
-as an error with code 1 (see `Xqlite.set_authorizer/2`):
+turns a denied action into a structured
+`{:error, {:authorization_denied, %{code: 23, message: message}}}`, except a
+denied `:function`, which SQLite reports as an error with code 1 (see
+`Xqlite.set_authorizer/2`):
 
 ```elixir
 {:ok, conn} = Xqlite.open_in_memory()
@@ -138,7 +139,7 @@ as an error with code 1 (see `Xqlite.set_authorizer/2`):
     :pragma
   ])
 
-{:error, {:authorization_denied, _, _}} =
+{:error, {:authorization_denied, %{code: 23}}} =
   XqliteNIF.execute(conn, "DELETE FROM audit_log", [])
 ```
 
@@ -164,7 +165,8 @@ write, since it opens its own transaction there with `BEGIN IMMEDIATE`; its
 doc says when. A deny of `:attach` also stops `VACUUM`, which attaches a
 temporary database of its own, and `Xqlite.deserialize/4`: SQLite prepares an
 `ATTACH` inside `sqlite3_deserialize`, and the deny list judges it. The load
-answers `{:error, {:authorization_denied, 23, _}}` and replaces nothing.
+answers `{:error, {:authorization_denied, %{code: 23, message: _}}}` and
+replaces nothing.
 
 Three reads slip past a `:pragma` deny, because none runs a `PRAGMA`
 statement for SQLite to reject:
@@ -248,9 +250,10 @@ structured error, so a panic would be a bug, not a documented answer.
 
 Second, and distinct from panics: xqlite's own *expected* failures are
 never raised and never panics. They come back as structured `{:error,
-reason}` tuples — `:connection_closed`, `{:utf8_error, column, reason}`,
-`{:authorization_denied, extended_code, message}`, and the rest of the
-error vocabulary.
+reason}` tuples — `:connection_closed`,
+`{:utf8_error, %{column: column, message: message}}`,
+`{:authorization_denied, %{code: code, message: message}}`, and the rest of
+the error vocabulary.
 A panic means "a bug reached a place it shouldn't"; an `{:error, _}` tuple
 means "a thing you asked for could not be done." They are not the same
 channel, and you should match on the tuples.
@@ -292,10 +295,10 @@ A few smaller behaviors that occasionally surprise, all deliberate:
   way for a crafted value to shorten a statement into something
   unintended; xqlite rejects the statement instead.
 - **Invalid UTF-8 in a TEXT column is surfaced, not mangled.** Reading a
-  `TEXT` value whose bytes are not valid UTF-8 returns `{:error,
-  {:utf8_error, column, reason}}`, naming the column. xqlite does not
-  lossily transcode; you learn that the stored bytes are not the text they
-  claim to be.
+  `TEXT` value whose bytes are not valid UTF-8 returns
+  `{:error, {:utf8_error, %{column: column, message: message}}}`, `column`
+  being its zero-based place in the row. xqlite does not lossily transcode; you
+  learn that the stored bytes are not the text they claim to be.
 - **Binary parameters dispatch on validity.** An Elixir binary bound as a
   parameter is stored as SQLite `TEXT` when it is valid UTF-8 and as a
   `BLOB` otherwise. Raw bytes therefore land in two storage classes: about

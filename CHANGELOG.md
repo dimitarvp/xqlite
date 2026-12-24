@@ -19,22 +19,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: every error reason is an atom or a pair `{tag, payload}`.** Thirteen
+  reasons told their facts apart by position; each now has one map whose keys name
+  them. The tags, codes and texts are the same as before. Change your matches:
+  - `{:authorization_denied, code, message}` →
+    `{:authorization_denied, %{code: code, message: message}}`
+  - `{:cannot_execute_pragma, name, reason}` →
+    `{:cannot_execute_pragma, %{pragma: name, message: reason}}`
+  - `{:cannot_open_database, path, code, message}` →
+    `{:cannot_open_database, %{path: path, code: code, message: message}}`
+  - `{:constraint_violation, kind, details}` →
+    `{:constraint_violation, %{kind: kind} = details}`: the map you matched as
+    `details`, with `:kind` added to its seven keys
+  - `{:from_sql_conversion_failure, index, type, reason}` →
+    `{:from_sql_conversion_failure, %{column: index, sqlite_type: type, message: reason}}`
+  - `{:integral_value_out_of_range, index, value}` →
+    `{:integral_value_out_of_range, %{column: index, value: value}}`
+  - `{:invalid_column_type, index, name, type}` →
+    `{:invalid_column_type, %{column: index, name: name, sqlite_type: type}}`
+  - `{:read_only_database, code, message}` →
+    `{:read_only_database, %{code: code, message: message}}`
+  - `{:schema_changed, code, message}` →
+    `{:schema_changed, %{code: code, message: message}}`
+  - `{:schema_parsing_error, context, {:unexpected_value, value}}` →
+    `{:schema_parsing_error, %{context: context, unexpected_value: value}}`
+  - `{:sqlite_failure, code, extended_code, message}` →
+    `{:sqlite_failure, %{code: code, extended_code: extended_code, message: message}}`
+  - `{:too_big, code, message}` → `{:too_big, %{code: code, message: message}}`
+  - `{:utf8_error, column, reason}` → `{:utf8_error, %{column: column, message: reason}}`
+
+  `Xqlite.TypeExtension.encode_value/2` and `Xqlite.TypeExtension.decode_value/2`
+  now tag their error too: `{:error, %{extension: module, reason: reason}}` →
+  `{:error, {:type_extension_refused, %{extension: module, reason: reason}}}`. The
+  type `Xqlite.error_reason` also lists four reasons the library already answered:
+  `:telemetry_disabled`, `{:non_finite, _}`, `{:too_many_digits, _}` and
+  `{:json_encode_failed, _}`.
+
 - **The bundled SQLite is 3.55.0.** It moves from 3.53.2, with rusqlite from 0.40.2
   to 0.44.0 and the rustler crate from 0.38.0 to 0.39.0. SQLite is now
   built without `SQLITE_ENABLE_MEMORY_MANAGEMENT`, so the page caches of a process's
   connections no longer share one lock. The two heap limits change with it: SQLite no
   longer frees cached pages for them. `soft_heap_limit` only stops the caches from
   growing. At `hard_heap_limit` a call, even a plain read, returns
-  `{:error, {:sqlite_failure, 7, 7, _}}` where SQLite used to free cached pages and go
-  on. If you set a hard limit, set a `soft_heap_limit` below it, or give the
-  connections a smaller `:cache_size`. The documentation of `Xqlite.Pragma` has the
-  details. A source build needs the same Rust as before, 1.100. SQLite
-  3.55 itself answers some calls differently:
+  `{:error, {:sqlite_failure, %{code: 7, extended_code: 7, message: _}}}` where SQLite
+  used to free cached pages and go on. If you set a hard limit, set a `soft_heap_limit`
+  below it, or give the connections a smaller `:cache_size`. The documentation of
+  `Xqlite.Pragma` has the details. A source build needs the same Rust as before, 1.100.
+  SQLite 3.55 itself answers some calls differently:
   - The largest `mmap_size` is 64 GiB (68 719 476 736 bytes) instead of
     2 147 418 112 bytes, in `Xqlite.Pragma.put/3` and in the open options.
-  - A write that meets a value over the `:length` limit (`{:too_big, 18, _}`) can roll
-    back the whole transaction, one you opened included. Before, the transaction
-    stayed open. The Gotchas guide says which writes do this.
+  - A write that meets a value over the `:length` limit
+    (`{:too_big, %{code: 18, message: _}}`) can roll back the whole transaction, one
+    you opened included. Before, the transaction stayed open. The Gotchas guide says
+    which writes do this.
   - Under a deny of `:function`, a `CREATE TABLE` whose `DEFAULT` calls a function and
     an `INSERT` that takes such a default answer an error. `CURRENT_TIMESTAMP` counts
     as a function. Before, both worked.
@@ -43,8 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     same table on the same connection has not finished. `DROP COLUMN` answers it
     beside any unfinished statement, stream or blob of the connection. Before, all of
     them ran. The Known limitations guide has the details.
-  - `Xqlite.serialize/2` answers `{:sqlite_failure, 7, 7, _}` when SQLite cannot read a
-    page. Before, the image held zeros in that page's place.
+  - `Xqlite.serialize/2` answers
+    `{:sqlite_failure, %{code: 7, extended_code: 7, message: _}}` when SQLite cannot
+    read a page. Before, the image held zeros in that page's place.
   - The text `Inf`, with or without a sign and in any letter case, is infinite when SQL
     reads it as a number, as in `CAST('Inf' AS REAL)`. Before, it was 0.
   - `XqliteNIF.blob_open/6` rejects a read-write open of a column that a partial

@@ -380,8 +380,8 @@ defmodule Xqlite.TypeExtension do
   Answers `{:ok, encoded}` with the value the first extension that handled
   it produced, or `{:ok, value}` unchanged when no extension matched. An
   extension that claims the value but cannot store it answers
-  `{:error, %{extension: module, reason: reason}}` and the chain stops
-  there, as it does with `reason: {:bad_return, answer}` for any other
+  `{:error, {:type_extension_refused, %{extension: module, reason: reason}}}`
+  and the chain stops there, as it does with `reason: {:bad_return, answer}` for any other
   answer. The answer is always tagged, so a parameter whose own value is an
   `{:error, term}` tuple is never mistaken for a rejection.
 
@@ -406,8 +406,8 @@ defmodule Xqlite.TypeExtension do
   Decodes a single value through the extension chain.
 
   Answers exactly as `encode_value/2` does, `{:ok, decoded}` or
-  `{:error, %{extension: module, reason: reason}}`, so an extension may
-  decode a value to an `{:error, term}` tuple.
+  `{:error, {:type_extension_refused, %{extension: module, reason: reason}}}`,
+  so an extension may decode a value to an `{:error, term}` tuple.
 
   This function runs once per value, so it does not judge the extension
   list — the caller vouches for it. `encode_params/2` and `decode_rows/2`

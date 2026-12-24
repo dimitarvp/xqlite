@@ -38,9 +38,9 @@ defmodule Xqlite.Pragma do
       What it does is stop the caches from growing: at the limit, a connection
       that needs a page reuses one of its own, if it can, instead of allocating.
     * At `hard_heap_limit` the allocation fails, and even a plain read answers
-      `{:error, {:sqlite_failure, 7, 7, message}}`. `Xqlite.open/2` lets each
-      connection cache 64 MB unless `:cache_size` says less, so the caches
-      alone can reach a hard limit. A `soft_heap_limit` below the hard one
+      `{:error, {:sqlite_failure, %{code: 7, extended_code: 7, message: message}}}`.
+      `Xqlite.open/2` lets each connection cache 64 MB unless `:cache_size` says less, so
+      the caches alone can reach a hard limit. A `soft_heap_limit` below the hard one
       stops them first.
 
   `Xqlite.shrink_memory/1` frees the cached pages one connection is not using.

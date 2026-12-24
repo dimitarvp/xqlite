@@ -243,10 +243,16 @@ case Xqlite.stream(conn, "SELECT id, name FROM users", [], on_error: :emit_error
     {:error, reason}
 
   stream ->
-    Enum.reduce_while(stream, [], fn
+    stream
+    |> Enum.reduce_while([], fn
       {:ok, row}, acc -> {:cont, [row | acc]}
-      {:error, reason}, acc -> {:halt, {:error, reason, Enum.reverse(acc)}}
+      {:error, reason}, acc ->
+        {:halt, {:error, {:stream_failed, %{reason: reason, rows: Enum.reverse(acc)}}}}
     end)
+    |> case do
+      {:error, _} = error -> error
+      rows -> {:ok, Enum.reverse(rows)}
+    end
 end
 ```
 
@@ -368,8 +374,9 @@ took back.
 
 A write in which SQLite builds or reads a value over the connection's `:length`
 limit (one billion bytes unless `Xqlite.put_limit/3` lowers it) answers
-`{:error, {:too_big, 18, _}}`, as `INSERT INTO t VALUES (zeroblob(2000))` does
-under a limit of 1000. What SQLite then undoes depends on the write:
+`{:error, {:too_big, %{code: 18, message: _}}}`, as
+`INSERT INTO t VALUES (zeroblob(2000))` does under a limit of 1000. What SQLite
+then undoes depends on the write:
 
 - A write that SQLite keeps a statement journal for, such as an `INSERT` of
   several rows, is undone alone. Your transaction stays open with everything
@@ -388,7 +395,8 @@ this error. A parameter over the limit is another case: it answers
 SQLite keeps the transaction open when a `COMMIT` fails on a deferred
 foreign key that is still broken, on a lock another connection holds, or on
 a write of the same connection that is still mid-run. `Xqlite.commit/1`
-answers the error — `{:constraint_violation, :constraint_foreign_key, _}`,
+answers the error —
+`{:constraint_violation, %{kind: :constraint_foreign_key}}`,
 `{:database_busy, %{retry: :call}}` once the busy settings give up, or
 `:statement_mid_run` — and rolls
 nothing back: the writes and the locks stay, and no `{:xqlite_rollback}`
@@ -399,7 +407,7 @@ message is sent. Repair and commit again, or call `Xqlite.rollback/1`.
 # child.parent_id is a DEFERRABLE INITIALLY DEFERRED foreign key to parent.id
 :ok = Xqlite.begin(conn)
 {:ok, %Xqlite.Result{changes: 1}} = Xqlite.execute(conn, "INSERT INTO child (parent_id) VALUES (7)")
-{:error, {:constraint_violation, :constraint_foreign_key, _}} = Xqlite.commit(conn)
+{:error, {:constraint_violation, %{kind: :constraint_foreign_key}}} = Xqlite.commit(conn)
 {:ok, %Xqlite.Result{changes: 1}} = Xqlite.execute(conn, "INSERT INTO parent (id) VALUES (7)")
 :ok = Xqlite.commit(conn)
 ```
@@ -437,12 +445,12 @@ see there for the mechanism and the surrounding trust model.
 A capture — `XqliteNIF.session_changeset/1` or `session_patchset/1` — clears
 nothing, so shipping every changeset of one session to the same replica ships
 again each earlier change that still has a net effect: `:abort` answers
-`{:error, {:sqlite_failure, 4, 4, _}}` and applies nothing when the later
-capture holds such a change, and `:ok` when it holds none; `:omit` skips a
-later update of a row shipped before; and a row inserted, shipped and then
-deleted is never deleted on the replica, since no capture holds a row with no
-net change. Ship changes in rounds with a new session per capture
-(`XqliteNIF.session_delete/1`, `XqliteNIF.session_new/1`,
+`{:error, {:sqlite_failure, %{code: 4, extended_code: 4, message: _}}}` and
+applies nothing when the later capture holds such a change, and `:ok` when it
+holds none; `:omit` skips a later update of a row shipped before; and a row
+inserted, shipped and then deleted is never deleted on the replica, since no
+capture holds a row with no net change. Ship changes in rounds with a new
+session per capture (`XqliteNIF.session_delete/1`, `XqliteNIF.session_new/1`,
 `XqliteNIF.session_attach/2`); a write made between the capture and the new
 attach reaches no capture.
 
@@ -453,7 +461,7 @@ under every strategy, as SQLite does at the end of every apply. In a
 transaction that turned it on and holds a row breaking an immediate foreign
 key, an apply that answers the key error leaves a transaction that can only
 roll back: after the missing parent row is added, `COMMIT` still answers
-`{:error, {:constraint_violation, :constraint_foreign_key, _}}` while
+`{:error, {:constraint_violation, %{kind: :constraint_foreign_key}}}` while
 `PRAGMA foreign_key_check` lists nothing.
 
 ### After a blob call answers code 4, close the handle
@@ -463,8 +471,8 @@ changed row, a reopen failed, or a transaction or savepoint rolled back while
 it was open (any rollback for a read-write handle, even one opened before the
 `BEGIN` that wrote nothing; a rollback that undid a schema change for a
 read-only one) — every read, write, size and reopen answers
-`{:error, {:sqlite_failure, 4, _, _}}`. Close it with `XqliteNIF.blob_close/1`
-and open a new one.
+`{:error, {:sqlite_failure, %{code: 4, extended_code: _, message: _}}}`. Close
+it with `XqliteNIF.blob_close/1` and open a new one.
 
 ## Concurrency and busy handling
 
