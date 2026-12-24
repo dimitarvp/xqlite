@@ -5,7 +5,7 @@
 //! * Term construction for messages sent back to Elixir (`make_atom`,
 //!   `make_binary`) and the one function that sends them
 //!   (`send_message_to_pid`) — used by every hook that forwards events as
-//!   `{:xqlite_*, ...}` tuples.
+//!   `{:xqlite_*, %{...}}` tuples (`send_hook_message`).
 //! * Single-subscriber atomic-slot lifecycle (`install_hook`,
 //!   `drop_hook`) — used by `busy_handler` and
 //!   `authorizer`, where the callback returns a decision and
@@ -40,12 +40,13 @@
 //! dropped connection's close in its own destructor: when its lock is
 //! poisoned, or when no release thread takes the close job.
 
+use crate::atoms;
 use crate::error::XqliteError;
 use rustler::sys::{
     ErlNifEnv, ErlNifTerm, enif_alloc_env, enif_free_env, enif_make_atom_len,
-    enif_make_new_binary, enif_send,
+    enif_make_map_from_arrays, enif_make_new_binary, enif_make_tuple_from_array, enif_send,
 };
-use rustler::types::LocalPid;
+use rustler::types::{Atom, LocalPid};
 use std::ffi::CStr;
 use std::io::Write;
 use std::mem::DropGuard;
@@ -95,6 +96,55 @@ where
     if let Some(msg) = build(*msg_env) {
         // SAFETY: forwarded from this function's own contract.
         unsafe { enif_send(std::ptr::null_mut(), pid.as_c_arg(), *msg_env, msg) };
+    }
+}
+
+/// `tag` is the atom the registration gave, `nil` for none. An atom term holds
+/// in every environment; made again from its bytes it would be read as Latin-1.
+#[derive(Clone)]
+pub(crate) struct HookSubscriber {
+    pub(crate) pid: LocalPid,
+    pub(crate) tag: Atom,
+}
+
+impl std::fmt::Debug for HookSubscriber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HookSubscriber").finish()
+    }
+}
+
+/// Sends the subscriber `{kind, map}`: the `facts` and its own `:tag`.
+///
+/// # Safety
+/// As `send_message_to_pid`, with `facts` in the place of `build`.
+pub(crate) unsafe fn send_hook_message<const N: usize>(
+    subscriber: &HookSubscriber,
+    kind: Atom,
+    facts: impl FnOnce(*mut ErlNifEnv) -> [(Atom, ErlNifTerm); N],
+) {
+    // SAFETY: forwarded from this function's own contract.
+    unsafe {
+        send_message_to_pid(&subscriber.pid, |msg_env| {
+            let (keys, values): (Vec<_>, Vec<_>) = facts(msg_env)
+                .into_iter()
+                .chain([(atoms::tag(), subscriber.tag.as_c_arg())])
+                .map(|(key, value)| (key.as_c_arg(), value))
+                .unzip();
+            let mut map = ErlNifTerm::default();
+            // Only duplicate keys make the map fail.
+            let made = enif_make_map_from_arrays(
+                msg_env,
+                keys.as_ptr(),
+                values.as_ptr(),
+                keys.len(),
+                &mut map,
+            );
+
+            (made != 0).then(|| {
+                let elements = [kind.as_c_arg(), map];
+                enif_make_tuple_from_array(msg_env, elements.as_ptr(), 2)
+            })
+        });
     }
 }
 

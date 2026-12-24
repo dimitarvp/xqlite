@@ -64,7 +64,7 @@ defmodule Xqlite.PragmaBusyTest do
     {:ok, _} = Xqlite.register_busy_observer(probe, self())
     :ok = Xqlite.begin(holder, :exclusive)
     task = Task.async(fn -> Xqlite.Pragma.get(probe, :journal_mode) end)
-    assert_receive {:xqlite_busy, 0, _}, 5_000
+    assert_receive {:xqlite_busy, %{retries: 0}}, 5_000
     :ok = Xqlite.commit(holder)
     assert {:ok, :delete} = Task.await(task)
   end

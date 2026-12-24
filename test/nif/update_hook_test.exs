@@ -32,12 +32,12 @@ defmodule Xqlite.NIF.UpdateHookTest do
       end
 
       test "returns :ok", %{conn: conn} do
-        assert {:ok, _h} = NIF.register_update_hook(conn, self())
+        assert {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
       end
 
       test "can be called multiple times to replace listener", %{conn: conn} do
-        assert {:ok, _h} = NIF.register_update_hook(conn, self())
-        assert {:ok, _h} = NIF.register_update_hook(conn, self())
+        assert {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
+        assert {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
       end
     end
 
@@ -52,7 +52,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
       end
 
       test "returns :ok after hook was set", %{conn: conn} do
-        {:ok, h} = NIF.register_update_hook(conn, self())
+        {:ok, h} = NIF.register_update_hook(conn, self(), nil)
         assert :ok = NIF.unregister_update_hook(conn, h)
       end
 
@@ -61,7 +61,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
       end
 
       test "is idempotent", %{conn: conn} do
-        {:ok, h} = NIF.register_update_hook(conn, self())
+        {:ok, h} = NIF.register_update_hook(conn, self(), nil)
         assert :ok = NIF.unregister_update_hook(conn, h)
         assert :ok = NIF.unregister_update_hook(conn, h)
       end
@@ -80,20 +80,24 @@ defmodule Xqlite.NIF.UpdateHookTest do
           CREATE TABLE hook_test (id INTEGER PRIMARY KEY, val TEXT);
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
         {:ok, conn: conn}
       end
 
-      test "delivers {:xqlite_update, :insert, ...} on INSERT", %{conn: conn} do
+      test "delivers an :insert on INSERT", %{conn: conn} do
         {:ok, 1} = NIF.execute(conn, "INSERT INTO hook_test VALUES (1, 'hello')", [])
 
-        assert_receive {:xqlite_update, :insert, "main", "hook_test", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "hook_test", rowid: 1}},
+                       2_000
       end
 
       test "rowid matches inserted row", %{conn: conn} do
         {:ok, 1} = NIF.execute(conn, "INSERT INTO hook_test VALUES (42, 'test')", [])
 
-        assert_receive {:xqlite_update, :insert, "main", "hook_test", 42}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "hook_test", rowid: 42}},
+                       2_000
       end
 
       test "fires for each row in multi-row insert", %{conn: conn} do
@@ -101,15 +105,25 @@ defmodule Xqlite.NIF.UpdateHookTest do
         {:ok, 1} = NIF.execute(conn, "INSERT INTO hook_test VALUES (2, 'b')", [])
         {:ok, 1} = NIF.execute(conn, "INSERT INTO hook_test VALUES (3, 'c')", [])
 
-        assert_receive {:xqlite_update, :insert, "main", "hook_test", 1}, 2_000
-        assert_receive {:xqlite_update, :insert, "main", "hook_test", 2}, 2_000
-        assert_receive {:xqlite_update, :insert, "main", "hook_test", 3}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "hook_test", rowid: 1}},
+                       2_000
+
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "hook_test", rowid: 2}},
+                       2_000
+
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "hook_test", rowid: 3}},
+                       2_000
       end
 
       test "fires for INSERT with params", %{conn: conn} do
         {:ok, 1} = NIF.execute(conn, "INSERT INTO hook_test VALUES (?1, ?2)", [7, "param"])
 
-        assert_receive {:xqlite_update, :insert, "main", "hook_test", 7}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "hook_test", rowid: 7}},
+                       2_000
       end
     end
 
@@ -127,26 +141,33 @@ defmodule Xqlite.NIF.UpdateHookTest do
           INSERT INTO hook_test VALUES (1, 'before');
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
         {:ok, conn: conn}
       end
 
-      test "delivers {:xqlite_update, :update, ...} on UPDATE", %{conn: conn} do
+      test "delivers an :update on UPDATE", %{conn: conn} do
         {:ok, 1} =
           NIF.execute(conn, "UPDATE hook_test SET val = 'after' WHERE id = 1", [])
 
-        assert_receive {:xqlite_update, :update, "main", "hook_test", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :update, db_name: "main", table: "hook_test", rowid: 1}},
+                       2_000
       end
 
       test "fires for each updated row", %{conn: conn} do
         {:ok, 1} = NIF.execute(conn, "INSERT INTO hook_test VALUES (2, 'x')", [])
         # Drain the insert notifications
-        assert_receive {:xqlite_update, :insert, _, _, _}, 2_000
+        assert_receive {:xqlite_update, %{action: :insert}}, 2_000
 
         {:ok, 2} = NIF.execute(conn, "UPDATE hook_test SET val = 'changed'", [])
 
-        assert_receive {:xqlite_update, :update, "main", "hook_test", 1}, 2_000
-        assert_receive {:xqlite_update, :update, "main", "hook_test", 2}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :update, db_name: "main", table: "hook_test", rowid: 1}},
+                       2_000
+
+        assert_receive {:xqlite_update,
+                        %{action: :update, db_name: "main", table: "hook_test", rowid: 2}},
+                       2_000
       end
     end
 
@@ -165,22 +186,29 @@ defmodule Xqlite.NIF.UpdateHookTest do
           INSERT INTO hook_test VALUES (2, 'also doomed');
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
         {:ok, conn: conn}
       end
 
-      test "delivers {:xqlite_update, :delete, ...} on DELETE", %{conn: conn} do
+      test "delivers a :delete on DELETE", %{conn: conn} do
         {:ok, 1} = NIF.execute(conn, "DELETE FROM hook_test WHERE id = 1", [])
 
-        assert_receive {:xqlite_update, :delete, "main", "hook_test", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :delete, db_name: "main", table: "hook_test", rowid: 1}},
+                       2_000
       end
 
       test "fires for each deleted row with real WHERE clause", %{conn: conn} do
         {:ok, 2} =
           NIF.execute(conn, "DELETE FROM hook_test WHERE id IN (1, 2)", [])
 
-        assert_receive {:xqlite_update, :delete, "main", "hook_test", 1}, 2_000
-        assert_receive {:xqlite_update, :delete, "main", "hook_test", 2}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :delete, db_name: "main", table: "hook_test", rowid: 1}},
+                       2_000
+
+        assert_receive {:xqlite_update,
+                        %{action: :delete, db_name: "main", table: "hook_test", rowid: 2}},
+                       2_000
       end
     end
 
@@ -201,12 +229,12 @@ defmodule Xqlite.NIF.UpdateHookTest do
       end
 
       test "stops delivery after remove_update_hook", %{conn: conn} do
-        {:ok, h} = NIF.register_update_hook(conn, self())
+        {:ok, h} = NIF.register_update_hook(conn, self(), nil)
         :ok = NIF.unregister_update_hook(conn, h)
 
         {:ok, 1} = NIF.execute(conn, "INSERT INTO hook_test VALUES (1, 'silent')", [])
 
-        refute_receive {:xqlite_update, _, _, _, _}, 500
+        refute_receive {:xqlite_update, _}, 500
       end
 
       test "two subscribers each receive every event (multi-subscriber)",
@@ -214,8 +242,8 @@ defmodule Xqlite.NIF.UpdateHookTest do
         listener_a = spawn_collector()
         listener_b = spawn_collector()
 
-        {:ok, h_a} = NIF.register_update_hook(conn, listener_a)
-        {:ok, h_b} = NIF.register_update_hook(conn, listener_b)
+        {:ok, h_a} = NIF.register_update_hook(conn, listener_a, nil)
+        {:ok, h_b} = NIF.register_update_hook(conn, listener_b, nil)
 
         {:ok, 1} = NIF.execute(conn, "INSERT INTO hook_test VALUES (1, 'test')", [])
         Process.sleep(20)
@@ -234,8 +262,8 @@ defmodule Xqlite.NIF.UpdateHookTest do
         listener_kept = spawn_collector()
         listener_removed = spawn_collector()
 
-        {:ok, h_kept} = NIF.register_update_hook(conn, listener_kept)
-        {:ok, h_removed} = NIF.register_update_hook(conn, listener_removed)
+        {:ok, h_kept} = NIF.register_update_hook(conn, listener_kept, nil)
+        {:ok, h_removed} = NIF.register_update_hook(conn, listener_removed, nil)
 
         :ok = NIF.unregister_update_hook(conn, h_removed)
 
@@ -249,13 +277,15 @@ defmodule Xqlite.NIF.UpdateHookTest do
       end
 
       test "re-register after remove works", %{conn: conn} do
-        {:ok, h} = NIF.register_update_hook(conn, self())
+        {:ok, h} = NIF.register_update_hook(conn, self(), nil)
         :ok = NIF.unregister_update_hook(conn, h)
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         {:ok, 1} = NIF.execute(conn, "INSERT INTO hook_test VALUES (1, 'back')", [])
 
-        assert_receive {:xqlite_update, :insert, "main", "hook_test", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "hook_test", rowid: 1}},
+                       2_000
       end
 
       test "dead listener pid does not crash or block siblings", %{conn: conn} do
@@ -265,8 +295,8 @@ defmodule Xqlite.NIF.UpdateHookTest do
 
         live = spawn_collector()
 
-        {:ok, h_dead} = NIF.register_update_hook(conn, dead)
-        {:ok, h_live} = NIF.register_update_hook(conn, live)
+        {:ok, h_dead} = NIF.register_update_hook(conn, dead, nil)
+        {:ok, h_live} = NIF.register_update_hook(conn, live, nil)
 
         {:ok, 1} = NIF.execute(conn, "INSERT INTO hook_test VALUES (1, 'ghost')", [])
         Process.sleep(20)
@@ -293,7 +323,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
           CREATE TABLE hook_test (id INTEGER PRIMARY KEY, val TEXT);
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
         {:ok, conn: conn}
       end
 
@@ -302,7 +332,9 @@ defmodule Xqlite.NIF.UpdateHookTest do
         {:ok, 1} = NIF.execute(conn, "INSERT INTO hook_test VALUES (1, 'txn')", [])
 
         # Should receive notification even before commit
-        assert_receive {:xqlite_update, :insert, "main", "hook_test", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "hook_test", rowid: 1}},
+                       2_000
 
         :ok = NIF.commit(conn)
       end
@@ -311,7 +343,9 @@ defmodule Xqlite.NIF.UpdateHookTest do
         :ok = NIF.begin(conn, :immediate)
         {:ok, 1} = NIF.execute(conn, "INSERT INTO hook_test VALUES (1, 'doomed')", [])
 
-        assert_receive {:xqlite_update, :insert, "main", "hook_test", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "hook_test", rowid: 1}},
+                       2_000
 
         :ok = NIF.rollback(conn)
 
@@ -330,7 +364,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
 
         messages = collect_all_updates(500)
 
-        actions = Enum.map(messages, fn {:xqlite_update, action, _, _, _} -> action end)
+        actions = Enum.map(messages, fn {:xqlite_update, %{action: action}} -> action end)
         assert :insert in actions
         assert :update in actions
         assert :delete in actions
@@ -351,7 +385,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
           CREATE TABLE posts (id INTEGER PRIMARY KEY, user_id INTEGER, body TEXT);
           """)
 
-        {:ok, h} = NIF.register_update_hook(conn, self())
+        {:ok, h} = NIF.register_update_hook(conn, self(), nil)
         {:ok, conn: conn, hook_handle: h}
       end
 
@@ -361,8 +395,13 @@ defmodule Xqlite.NIF.UpdateHookTest do
         {:ok, 1} =
           NIF.execute(conn, "INSERT INTO posts VALUES (1, 1, 'hello')", [])
 
-        assert_receive {:xqlite_update, :insert, "main", "users", 1}, 2_000
-        assert_receive {:xqlite_update, :insert, "main", "posts", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "users", rowid: 1}},
+                       2_000
+
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "posts", rowid: 1}},
+                       2_000
       end
 
       test "cascade delete fires for both tables", %{conn: conn, hook_handle: h} do
@@ -387,14 +426,14 @@ defmodule Xqlite.NIF.UpdateHookTest do
         {:ok, 1} =
           NIF.execute(conn, "INSERT INTO posts VALUES (1, 1, 'hello')", [])
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         {:ok, 1} = NIF.execute(conn, "DELETE FROM users WHERE id = 1", [])
 
         messages = collect_all_updates(1_000)
 
         tables =
-          Enum.map(messages, fn {:xqlite_update, _, _, table, _} -> table end)
+          Enum.map(messages, fn {:xqlite_update, %{table: table}} -> table end)
 
         assert "users" in tables
         assert "posts" in tables
@@ -417,7 +456,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
 
       test "hook fires correctly under concurrent inserts", %{conn: conn} do
         collector = spawn_collector()
-        {:ok, _h} = NIF.register_update_hook(conn, collector)
+        {:ok, _h} = NIF.register_update_hook(conn, collector, nil)
 
         n = 30
 
@@ -435,7 +474,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
         assert length(messages) == n
 
         Enum.each(messages, fn msg ->
-          assert {:xqlite_update, :insert, "main", "t", _rowid} = msg
+          assert {:xqlite_update, %{action: :insert, db_name: "main", table: "t"}} = msg
         end)
       end
     end
@@ -455,7 +494,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
       end
 
       test "fires for each statement in a batch", %{conn: conn} do
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         :ok =
           NIF.execute_batch(conn, """
@@ -464,9 +503,17 @@ defmodule Xqlite.NIF.UpdateHookTest do
           INSERT INTO t VALUES (3, 'c');
           """)
 
-        assert_receive {:xqlite_update, :insert, "main", "t", 1}, 2_000
-        assert_receive {:xqlite_update, :insert, "main", "t", 2}, 2_000
-        assert_receive {:xqlite_update, :insert, "main", "t", 3}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t", rowid: 1}},
+                       2_000
+
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t", rowid: 2}},
+                       2_000
+
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t", rowid: 3}},
+                       2_000
       end
     end
 
@@ -481,7 +528,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
         :ok =
           NIF.execute_batch(conn, "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);")
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
         {:ok, conn: conn}
       end
 
@@ -489,7 +536,9 @@ defmodule Xqlite.NIF.UpdateHookTest do
         {:ok, %{rows: [[1, "hi"]]}} =
           NIF.query(conn, "INSERT INTO t VALUES (1, 'hi') RETURNING id, v", [])
 
-        assert_receive {:xqlite_update, :insert, "main", "t", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t", rowid: 1}},
+                       2_000
       end
     end
 
@@ -504,7 +553,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
       end
 
       test "register_update_hook on closed connection returns error", %{conn: conn} do
-        assert {:error, :connection_closed} = NIF.register_update_hook(conn, self())
+        assert {:error, :connection_closed} = NIF.register_update_hook(conn, self(), nil)
       end
 
       test "unregister_update_hook on closed connection returns error", %{conn: conn} do
@@ -532,15 +581,18 @@ defmodule Xqlite.NIF.UpdateHookTest do
         forwarder =
           spawn(fn ->
             receive do
-              {:xqlite_update, _, _, _, _} = event ->
+              {:xqlite_update, %{}} = event ->
                 send(test_pid, {:forwarded, event})
             end
           end)
 
-        {:ok, _h} = NIF.register_update_hook(conn, forwarder)
+        {:ok, _h} = NIF.register_update_hook(conn, forwarder, nil)
         {:ok, 1} = NIF.execute(conn, "INSERT INTO t VALUES (1)", [])
 
-        assert_receive {:forwarded, {:xqlite_update, :insert, "main", "t", 1}}, 2_000
+        assert_receive {:forwarded,
+                        {:xqlite_update,
+                         %{action: :insert, db_name: "main", table: "t", rowid: 1}}},
+                       2_000
       end
     end
 
@@ -569,7 +621,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
           );
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
         {:ok, conn: conn}
       end
 
@@ -581,7 +633,9 @@ defmodule Xqlite.NIF.UpdateHookTest do
             ["alice", "alice@example.com"]
           )
 
-        assert_receive {:xqlite_update, :insert, "main", "users", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "users", rowid: 1}},
+                       2_000
 
         {:ok, 1} =
           NIF.execute(
@@ -590,12 +644,16 @@ defmodule Xqlite.NIF.UpdateHookTest do
             ["Alice Smith", "alice@example.com"]
           )
 
-        assert_receive {:xqlite_update, :update, "main", "users", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :update, db_name: "main", table: "users", rowid: 1}},
+                       2_000
 
         {:ok, 1} =
           NIF.execute(conn, "DELETE FROM users WHERE id = ?1", [1])
 
-        assert_receive {:xqlite_update, :delete, "main", "users", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :delete, db_name: "main", table: "users", rowid: 1}},
+                       2_000
       end
 
       test "cascade delete removes posts and fires for both tables", %{conn: conn} do
@@ -621,14 +679,14 @@ defmodule Xqlite.NIF.UpdateHookTest do
           )
 
         # Drain insert notifications
-        for _ <- 1..3, do: assert_receive({:xqlite_update, :insert, _, _, _}, 2_000)
+        for _ <- 1..3, do: assert_receive({:xqlite_update, %{action: :insert}}, 2_000)
 
         {:ok, 1} =
           NIF.execute(conn, "DELETE FROM users WHERE id = ?1", [1])
 
         messages = collect_all_updates(1_000)
-        tables = Enum.map(messages, fn {:xqlite_update, _, _, t, _} -> t end)
-        actions = Enum.map(messages, fn {:xqlite_update, a, _, _, _} -> a end)
+        tables = Enum.map(messages, fn {:xqlite_update, %{table: t}} -> t end)
+        actions = Enum.map(messages, fn {:xqlite_update, %{action: a}} -> a end)
 
         assert "users" in tables
         assert "posts" in tables
@@ -653,14 +711,14 @@ defmodule Xqlite.NIF.UpdateHookTest do
 
         insert_messages =
           Enum.filter(messages, fn
-            {:xqlite_update, :insert, "main", "users", _} -> true
+            {:xqlite_update, %{action: :insert, db_name: "main", table: "users"}} -> true
             _ -> false
           end)
 
         assert length(insert_messages) == 10
 
         rowids =
-          Enum.map(insert_messages, fn {:xqlite_update, _, _, _, rid} -> rid end)
+          Enum.map(insert_messages, fn {:xqlite_update, %{rowid: rid}} -> rid end)
           |> Enum.sort()
 
         assert rowids == Enum.to_list(1..10)
@@ -682,7 +740,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
           )
 
         # Drain inserts
-        for _ <- 1..2, do: assert_receive({:xqlite_update, :insert, _, _, _}, 2_000)
+        for _ <- 1..2, do: assert_receive({:xqlite_update, %{action: :insert}}, 2_000)
 
         {:ok, 1} =
           NIF.execute(
@@ -694,7 +752,9 @@ defmodule Xqlite.NIF.UpdateHookTest do
             ["carol@example.com"]
           )
 
-        assert_receive {:xqlite_update, :update, "main", "posts", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :update, db_name: "main", table: "posts", rowid: 1}},
+                       2_000
       end
     end
 
@@ -724,12 +784,17 @@ defmodule Xqlite.NIF.UpdateHookTest do
           END;
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         {:ok, 1} = NIF.execute(conn, "INSERT INTO orders (product) VALUES (?1)", ["widget"])
 
-        assert_receive {:xqlite_update, :insert, "main", "orders", 1}, 2_000
-        assert_receive {:xqlite_update, :insert, "main", "audit_log", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "orders", rowid: 1}},
+                       2_000
+
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "audit_log", rowid: 1}},
+                       2_000
       end
 
       test "UPDATE trigger fires hook for the triggered row", %{conn: conn} do
@@ -751,12 +816,17 @@ defmodule Xqlite.NIF.UpdateHookTest do
 
         {:ok, 1} = NIF.execute(conn, "INSERT INTO accounts VALUES (1, 100.0)", [])
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         {:ok, 1} = NIF.execute(conn, "UPDATE accounts SET balance = 75.0 WHERE id = 1", [])
 
-        assert_receive {:xqlite_update, :update, "main", "accounts", 1}, 2_000
-        assert_receive {:xqlite_update, :insert, "main", "balance_history", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :update, db_name: "main", table: "accounts", rowid: 1}},
+                       2_000
+
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "balance_history", rowid: 1}},
+                       2_000
       end
 
       test "DELETE trigger fires hook for the triggered row", %{conn: conn} do
@@ -777,13 +847,23 @@ defmodule Xqlite.NIF.UpdateHookTest do
 
         {:ok, 1} = NIF.execute(conn, "INSERT INTO sessions VALUES (1, 42, 'abc123')", [])
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         {:ok, 1} = NIF.execute(conn, "DELETE FROM sessions WHERE id = 1", [])
 
         # Trigger fires first (BEFORE DELETE), then the actual delete
-        assert_receive {:xqlite_update, :insert, "main", "session_tombstones", 1}, 2_000
-        assert_receive {:xqlite_update, :delete, "main", "sessions", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{
+                          action: :insert,
+                          db_name: "main",
+                          table: "session_tombstones",
+                          rowid: 1
+                        }},
+                       2_000
+
+        assert_receive {:xqlite_update,
+                        %{action: :delete, db_name: "main", table: "sessions", rowid: 1}},
+                       2_000
       end
 
       test "multi-row trigger fires for each triggered row", %{conn: conn} do
@@ -804,7 +884,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
           INSERT INTO items VALUES (3, 'active');
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         {:ok, 3} = NIF.execute(conn, "DELETE FROM items WHERE id IN (1, 2, 3)", [])
 
@@ -812,13 +892,13 @@ defmodule Xqlite.NIF.UpdateHookTest do
 
         delete_msgs =
           Enum.filter(messages, fn
-            {:xqlite_update, :delete, "main", "items", _} -> true
+            {:xqlite_update, %{action: :delete, db_name: "main", table: "items"}} -> true
             _ -> false
           end)
 
         trigger_msgs =
           Enum.filter(messages, fn
-            {:xqlite_update, :insert, "main", "item_events", _} -> true
+            {:xqlite_update, %{action: :insert, db_name: "main", table: "item_events"}} -> true
             _ -> false
           end)
 
@@ -842,13 +922,21 @@ defmodule Xqlite.NIF.UpdateHookTest do
           END;
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         {:ok, 1} = NIF.execute(conn, "INSERT INTO t1 (val) VALUES ('origin')", [])
 
-        assert_receive {:xqlite_update, :insert, "main", "t1", 1}, 2_000
-        assert_receive {:xqlite_update, :insert, "main", "t2", 1}, 2_000
-        assert_receive {:xqlite_update, :insert, "main", "t3", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t1", rowid: 1}},
+                       2_000
+
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t2", rowid: 1}},
+                       2_000
+
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t3", rowid: 1}},
+                       2_000
       end
     end
 
@@ -871,11 +959,11 @@ defmodule Xqlite.NIF.UpdateHookTest do
           CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         {:ok, 1} = NIF.execute(conn, "INSERT INTO kv VALUES ('foo', 'bar')", [])
 
-        refute_receive {:xqlite_update, _, _, _, _}, 500
+        refute_receive {:xqlite_update, _}, 500
       end
 
       test "UPDATE on WITHOUT ROWID table does NOT fire hook", %{conn: conn} do
@@ -885,11 +973,11 @@ defmodule Xqlite.NIF.UpdateHookTest do
           INSERT INTO kv VALUES ('k1', 'v1');
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         {:ok, 1} = NIF.execute(conn, "UPDATE kv SET value = 'v2' WHERE key = 'k1'", [])
 
-        refute_receive {:xqlite_update, _, _, _, _}, 500
+        refute_receive {:xqlite_update, _}, 500
       end
 
       test "DELETE on WITHOUT ROWID table does NOT fire hook", %{conn: conn} do
@@ -899,11 +987,11 @@ defmodule Xqlite.NIF.UpdateHookTest do
           INSERT INTO kv VALUES ('k1', 'v1');
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         {:ok, 1} = NIF.execute(conn, "DELETE FROM kv WHERE key = 'k1'", [])
 
-        refute_receive {:xqlite_update, _, _, _, _}, 500
+        refute_receive {:xqlite_update, _}, 500
       end
 
       test "same hook fires for regular table but not WITHOUT ROWID", %{conn: conn} do
@@ -913,14 +1001,17 @@ defmodule Xqlite.NIF.UpdateHookTest do
           CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         {:ok, 1} = NIF.execute(conn, "INSERT INTO kv VALUES ('k', 'v')", [])
         {:ok, 1} = NIF.execute(conn, "INSERT INTO regular VALUES (1, 'hello')", [])
 
         # Only the regular table insert fires the hook
-        assert_receive {:xqlite_update, :insert, "main", "regular", 1}, 2_000
-        refute_receive {:xqlite_update, _, _, "kv", _}, 500
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "regular", rowid: 1}},
+                       2_000
+
+        refute_receive {:xqlite_update, %{table: "kv"}}, 500
       end
     end
 
@@ -937,7 +1028,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
           CREATE TABLE t (id INTEGER PRIMARY KEY, val TEXT);
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
         {:ok, conn: conn}
       end
 
@@ -947,13 +1038,17 @@ defmodule Xqlite.NIF.UpdateHookTest do
         {:ok, 1} =
           NIF.execute(conn, "INSERT INTO t VALUES (?1, 'max')", [max_rowid])
 
-        assert_receive {:xqlite_update, :insert, "main", "t", ^max_rowid}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t", rowid: ^max_rowid}},
+                       2_000
       end
 
       test "rowid at 1 is reported correctly", %{conn: conn} do
         {:ok, 1} = NIF.execute(conn, "INSERT INTO t VALUES (1, 'one')", [])
 
-        assert_receive {:xqlite_update, :insert, "main", "t", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t", rowid: 1}},
+                       2_000
       end
 
       test "large rowid update is reported correctly", %{conn: conn} do
@@ -962,7 +1057,9 @@ defmodule Xqlite.NIF.UpdateHookTest do
         {:ok, 1} =
           NIF.execute(conn, "INSERT INTO t VALUES (?1, 'large')", [large_rowid])
 
-        assert_receive {:xqlite_update, :insert, "main", "t", ^large_rowid}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t", rowid: ^large_rowid}},
+                       2_000
 
         {:ok, 1} =
           NIF.execute(
@@ -971,7 +1068,9 @@ defmodule Xqlite.NIF.UpdateHookTest do
             [large_rowid]
           )
 
-        assert_receive {:xqlite_update, :update, "main", "t", ^large_rowid}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :update, db_name: "main", table: "t", rowid: ^large_rowid}},
+                       2_000
       end
 
       test "large rowid delete is reported correctly", %{conn: conn} do
@@ -980,12 +1079,16 @@ defmodule Xqlite.NIF.UpdateHookTest do
         {:ok, 1} =
           NIF.execute(conn, "INSERT INTO t VALUES (?1, 'big')", [large_rowid])
 
-        assert_receive {:xqlite_update, :insert, "main", "t", ^large_rowid}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t", rowid: ^large_rowid}},
+                       2_000
 
         {:ok, 1} =
           NIF.execute(conn, "DELETE FROM t WHERE id = ?1", [large_rowid])
 
-        assert_receive {:xqlite_update, :delete, "main", "t", ^large_rowid}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :delete, db_name: "main", table: "t", rowid: ^large_rowid}},
+                       2_000
       end
     end
 
@@ -1007,30 +1110,34 @@ defmodule Xqlite.NIF.UpdateHookTest do
 
       test "survives rapid set/remove cycles on a single connection", %{conn: conn} do
         for _ <- 1..50 do
-          {:ok, h} = NIF.register_update_hook(conn, self())
+          {:ok, h} = NIF.register_update_hook(conn, self(), nil)
           :ok = NIF.unregister_update_hook(conn, h)
         end
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         {:ok, 1} = NIF.execute(conn, "INSERT INTO t VALUES (1, 'survived')", [])
 
-        assert_receive {:xqlite_update, :insert, "main", "t", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t", rowid: 1}},
+                       2_000
       end
 
       test "survives rapid listener replacement", %{conn: conn} do
         pids =
           for _ <- 1..50 do
             pid = spawn(fn -> Process.sleep(5_000) end)
-            {:ok, _h} = NIF.register_update_hook(conn, pid)
+            {:ok, _h} = NIF.register_update_hook(conn, pid, nil)
             pid
           end
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
 
         {:ok, 1} = NIF.execute(conn, "INSERT INTO t VALUES (1, 'final')", [])
 
-        assert_receive {:xqlite_update, :insert, "main", "t", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t", rowid: 1}},
+                       2_000
 
         Enum.each(pids, fn pid ->
           Process.exit(pid, :kill)
@@ -1043,7 +1150,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
           Enum.map(1..10, fn _ ->
             Task.async(fn ->
               for _ <- 1..20 do
-                {:ok, h} = NIF.register_update_hook(conn, self())
+                {:ok, h} = NIF.register_update_hook(conn, self(), nil)
                 NIF.unregister_update_hook(conn, h)
               end
             end)
@@ -1051,17 +1158,19 @@ defmodule Xqlite.NIF.UpdateHookTest do
 
         Task.await_many(tasks, 10_000)
 
-        {:ok, h} = NIF.register_update_hook(conn, self())
+        {:ok, h} = NIF.register_update_hook(conn, self(), nil)
         {:ok, 1} = NIF.execute(conn, "INSERT INTO t VALUES (1, 'calm')", [])
 
-        assert_receive {:xqlite_update, :insert, "main", "t", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "t", rowid: 1}},
+                       2_000
 
         :ok = NIF.unregister_update_hook(conn, h)
       end
 
       test "set/remove interleaved with DML operations", %{conn: conn} do
         for i <- 1..20 do
-          {:ok, h} = NIF.register_update_hook(conn, self())
+          {:ok, h} = NIF.register_update_hook(conn, self(), nil)
           {:ok, 1} = NIF.execute(conn, "INSERT INTO t VALUES (?1, 'v')", [i])
           :ok = NIF.unregister_update_hook(conn, h)
         end
@@ -1070,7 +1179,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
         assert length(messages) == 20
 
         rowids =
-          Enum.map(messages, fn {:xqlite_update, :insert, _, _, rid} -> rid end)
+          Enum.map(messages, fn {:xqlite_update, %{action: :insert, rowid: rid}} -> rid end)
           |> Enum.sort()
 
         assert rowids == Enum.to_list(1..20)
@@ -1101,7 +1210,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
           );
           """)
 
-        {:ok, _h} = NIF.register_update_hook(conn, self())
+        {:ok, _h} = NIF.register_update_hook(conn, self(), nil)
         {:ok, conn: conn}
       end
 
@@ -1113,7 +1222,9 @@ defmodule Xqlite.NIF.UpdateHookTest do
             ["Widget", 9.99, 100]
           )
 
-        assert_receive {:xqlite_update, :insert, "main", "products", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "products", rowid: 1}},
+                       2_000
 
         :ok = NIF.begin(conn, :immediate)
 
@@ -1133,8 +1244,13 @@ defmodule Xqlite.NIF.UpdateHookTest do
 
         :ok = NIF.commit(conn)
 
-        assert_receive {:xqlite_update, :insert, "main", "orders", 1}, 2_000
-        assert_receive {:xqlite_update, :update, "main", "products", 1}, 2_000
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "orders", rowid: 1}},
+                       2_000
+
+        assert_receive {:xqlite_update,
+                        %{action: :update, db_name: "main", table: "products", rowid: 1}},
+                       2_000
 
         {:ok, %{rows: [[95]]}} =
           NIF.query(conn, "SELECT stock FROM products WHERE id = 1", [])
@@ -1152,11 +1268,17 @@ defmodule Xqlite.NIF.UpdateHookTest do
         :ok = seed(conn, name)
         assert {:ok, %{rows: [[hex]]}} = Xqlite.query(conn, @in_memory)
         assert Base.decode16!(hex) == name
-        {:ok, _handle} = NIF.register_update_hook(conn, self())
+        {:ok, _handle} = NIF.register_update_hook(conn, self(), nil)
         :ok = Xqlite.TestUtil.install_draw(conn, draw)
         assert {:ok, 1} = NIF.execute(conn, @insert, [])
-        assert_receive {:xqlite_update, :insert, "main", "s", 1}, 1_000
-        assert_received {:xqlite_update, :insert, "main", ^name, 1}
+
+        assert_receive {:xqlite_update,
+                        %{action: :insert, db_name: "main", table: "s", rowid: 1}},
+                       1_000
+
+        assert_received {:xqlite_update,
+                         %{action: :insert, db_name: "main", table: ^name, rowid: 1}}
+
         assert :ok = NIF.close(conn)
       end
     end
@@ -1164,9 +1286,13 @@ defmodule Xqlite.NIF.UpdateHookTest do
     test "a write to a table stored under a Latin-1 name reaches the subscriber, and [:insert] still denies it",
          %{conn: conn} do
       :ok = seed(conn, "t\xE9")
-      {:ok, _handle} = NIF.register_update_hook(conn, self())
+      {:ok, _handle} = NIF.register_update_hook(conn, self(), nil)
       assert {:ok, 1} = NIF.execute(conn, @insert, [])
-      assert_receive {:xqlite_update, :insert, "main", "t\xE9", 1}, 1_000
+
+      assert_receive {:xqlite_update,
+                      %{action: :insert, db_name: "main", table: "t\xE9", rowid: 1}},
+                     1_000
+
       :ok = Xqlite.set_authorizer(conn, [:insert])
       assert {:error, {:authorization_denied, %{}}} = NIF.execute(conn, @insert, [])
     end
@@ -1178,12 +1304,16 @@ defmodule Xqlite.NIF.UpdateHookTest do
       :ok = NIF.execute_batch(side, "CREATE TABLE u(x)")
       :ok = Xqlite.close(side)
       {:ok, 0} = NIF.execute(conn, "ATTACH ? AS CAST(X'E9' AS TEXT)", [path])
-      {:ok, _update} = NIF.register_update_hook(conn, self())
-      {:ok, _wal} = NIF.register_wal_hook(conn, self())
+      {:ok, _update} = NIF.register_update_hook(conn, self(), nil)
+      {:ok, _wal} = NIF.register_wal_hook(conn, self(), nil)
       :ok = Xqlite.set_authorizer(conn, [])
       assert {:ok, 1} = NIF.execute(conn, "INSERT INTO u VALUES (1)", [])
-      assert_receive {:xqlite_update, :insert, <<0xE9>>, "u", 1}, 1_000
-      assert_receive {:xqlite_wal, <<0xE9>>, _pages}, 1_000
+
+      assert_receive {:xqlite_update,
+                      %{action: :insert, db_name: <<0xE9>>, table: "u", rowid: 1}},
+                     1_000
+
+      assert_receive {:xqlite_wal, %{db_name: <<0xE9>>}}, 1_000
       assert {:ok, %{rows: [[1]]}} = Xqlite.query(conn, "SELECT x FROM u")
     end
   end
@@ -1209,7 +1339,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
         NIF.execute_batch(conn2, "CREATE TABLE t (id INTEGER PRIMARY KEY);")
 
       listener1 = spawn_collector()
-      {:ok, _h} = NIF.register_update_hook(conn1, listener1)
+      {:ok, _h} = NIF.register_update_hook(conn1, listener1, nil)
 
       # Only insert on conn2 — conn1's hook should not fire
       {:ok, 1} = NIF.execute(conn2, "INSERT INTO t VALUES (1)", [])
@@ -1234,8 +1364,8 @@ defmodule Xqlite.NIF.UpdateHookTest do
 
       listener1 = spawn_collector()
       listener2 = spawn_collector()
-      {:ok, _h1} = NIF.register_update_hook(conn1, listener1)
-      {:ok, _h2} = NIF.register_update_hook(conn2, listener2)
+      {:ok, _h1} = NIF.register_update_hook(conn1, listener1, nil)
+      {:ok, _h2} = NIF.register_update_hook(conn2, listener2, nil)
 
       {:ok, 1} = NIF.execute(conn1, "INSERT INTO t VALUES (1)", [])
       {:ok, 1} = NIF.execute(conn2, "INSERT INTO t VALUES (2)", [])
@@ -1246,8 +1376,8 @@ defmodule Xqlite.NIF.UpdateHookTest do
       assert length(msgs1) == 1
       assert length(msgs2) == 1
 
-      [{:xqlite_update, :insert, "main", "t", 1}] = msgs1
-      [{:xqlite_update, :insert, "main", "t", 2}] = msgs2
+      [{:xqlite_update, %{action: :insert, db_name: "main", table: "t", rowid: 1}}] = msgs1
+      [{:xqlite_update, %{action: :insert, db_name: "main", table: "t", rowid: 2}}] = msgs2
     end
 
     test "removing hook from conn1 does not affect conn2" do
@@ -1265,13 +1395,15 @@ defmodule Xqlite.NIF.UpdateHookTest do
       :ok =
         NIF.execute_batch(conn2, "CREATE TABLE t (id INTEGER PRIMARY KEY);")
 
-      {:ok, h1} = NIF.register_update_hook(conn1, self())
-      {:ok, _h2} = NIF.register_update_hook(conn2, self())
+      {:ok, h1} = NIF.register_update_hook(conn1, self(), nil)
+      {:ok, _h2} = NIF.register_update_hook(conn2, self(), nil)
       :ok = NIF.unregister_update_hook(conn1, h1)
 
       {:ok, 1} = NIF.execute(conn2, "INSERT INTO t VALUES (1)", [])
 
-      assert_receive {:xqlite_update, :insert, "main", "t", 1}, 2_000
+      assert_receive {:xqlite_update,
+                      %{action: :insert, db_name: "main", table: "t", rowid: 1}},
+                     2_000
     end
   end
 
@@ -1313,7 +1445,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
 
   defp collector_loop(acc) do
     receive do
-      {:xqlite_update, _, _, _, _} = event ->
+      {:xqlite_update, %{}} = event ->
         collector_loop([event | acc])
 
       {:get, from} ->
@@ -1342,7 +1474,7 @@ defmodule Xqlite.NIF.UpdateHookTest do
     wait = max(deadline - now, 0)
 
     receive do
-      {:xqlite_update, _, _, _, _} = event ->
+      {:xqlite_update, %{}} = event ->
         do_collect_updates(deadline, [event | acc])
     after
       wait -> Enum.reverse(acc)

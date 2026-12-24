@@ -29,6 +29,7 @@ defmodule Xqlite.OptionListLawTest do
             ~w(auto_vacuum busy_timeout cache_size foreign_keys journal_mode mmap_size
                synchronous temp_store wal_autocheckpoint)a,
           set_busy_policy: [:max_elapsed_ms, :max_retries, :sleep_ms],
+          register_busy_observer: [:tag],
           register_progress_hook: [:every_n, :tag],
           stream: [:batch_size, :cancel_tokens, :on_error, :type_extensions],
           bridge: [:hooks, :progress, :tag],
@@ -45,6 +46,7 @@ defmodule Xqlite.OptionListLawTest do
               backup_with_progress: [schema: "main", pages_per_step: 1, cancel_tokens: []],
               open_in_memory: [foreign_keys: true, journal_mode: :memory],
               set_busy_policy: [max_retries: 0, sleep_ms: 0],
+              register_busy_observer: [tag: :t],
               register_progress_hook: [every_n: 1, tag: :t],
               stream: [batch_size: 1, on_error: :halt],
               bridge: [tag: :t],
@@ -63,7 +65,8 @@ defmodule Xqlite.OptionListLawTest do
     {:load_extension, :entry_point, nil},
     {:load_extension, :entry_point, 1},
     {:deserialize, :read_only, "yes"},
-    {:backup_with_progress, :schema, 1}
+    {:backup_with_progress, :schema, 1},
+    {:register_busy_observer, :tag, "x"}
   ]
 
   @bridge_faults [
@@ -171,8 +174,9 @@ defmodule Xqlite.OptionListLawTest do
   defp call(:open_in_memory, _conn, opts), do: Xqlite.open_in_memory(opts)
   defp call(:set_busy_policy, conn, opts), do: Xqlite.set_busy_policy(conn, opts)
 
-  defp call(:register_progress_hook, conn, opts),
-    do: Xqlite.register_progress_hook(conn, self(), opts)
+  defp call(function, conn, opts)
+       when function in [:register_busy_observer, :register_progress_hook],
+       do: apply(Xqlite, function, [conn, self(), opts])
 
   defp call(:bridge, conn, opts), do: Xqlite.Telemetry.bridge(conn, opts)
   defp call(:bridge_log, _conn, opts), do: Xqlite.Telemetry.bridge_log(opts)
@@ -207,7 +211,6 @@ defmodule Xqlite.OptionListLawTest do
   defp assert_nothing_changed(conn) do
     assert {:ok, _} = XqliteNIF.set_pragma(conn, "busy_timeout", 1)
     assert {:ok, _} = Xqlite.query(conn, @ticking)
-    refute_received {:xqlite_progress, _, _}
-    refute_received {:xqlite_progress, _, _, _}
+    refute_received {:xqlite_progress, _}
   end
 end

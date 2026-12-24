@@ -59,11 +59,6 @@ impl MaybeTextArg {
     pub(crate) fn as_deref(&self) -> Option<&str> {
         self.0.as_deref()
     }
-
-    #[inline]
-    pub(crate) fn into_option(self) -> Option<String> {
-        self.0
-    }
 }
 
 impl<'a> Decoder<'a> for MaybeTextArg {

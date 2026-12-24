@@ -272,7 +272,7 @@ defmodule Xqlite.BusyWaitTest do
     {:ok, stmt} = Xqlite.prepare(a, "SELECT v FROM t")
     {:row, _} = Xqlite.step(stmt)
     assert {:error, {:database_locked, %{code: 6}}} = Xqlite.execute(a, "DROP TABLE t")
-    refute_received {:xqlite_busy, _, _}
+    refute_received {:xqlite_busy, _}
     :ok = Xqlite.finalize(stmt)
   end
 
@@ -327,7 +327,7 @@ defmodule Xqlite.BusyWaitTest do
     before = length(rows(holder))
     :ok = Xqlite.begin(holder, :immediate)
     tasks = Enum.map(waiters, fn conn -> Task.async(fn -> write(call, conn) end) end)
-    for _ <- waiters, do: assert_receive({:xqlite_busy, 0, _}, 5_000)
+    for _ <- waiters, do: assert_receive({:xqlite_busy, %{retries: 0}}, 5_000)
     query = Task.async(fn -> Xqlite.query(other, "SELECT 1") end)
     read = Task.async(fn -> File.read(small) end)
     canaries = Task.yield_many([query, read], 1_000)
@@ -499,9 +499,14 @@ defmodule Xqlite.BusyWaitTest do
 
   defp listen(heard) do
     receive do
-      {:xqlite_busy, retries, elapsed_ms} -> listen(heard ++ [{retries, elapsed_ms}])
-      {:hear, n, from} when length(heard) >= n -> send(from, {self(), heard})
-      :stop -> :ok
+      {:xqlite_busy, %{retries: retries, elapsed_ms: elapsed_ms}} ->
+        listen(heard ++ [{retries, elapsed_ms}])
+
+      {:hear, n, from} when length(heard) >= n ->
+        send(from, {self(), heard})
+
+      :stop ->
+        :ok
     end
   end
 
@@ -516,7 +521,8 @@ defmodule Xqlite.BusyWaitTest do
 
   defp busy_messages do
     receive do
-      {:xqlite_busy, retries, elapsed_ms} -> [{retries, elapsed_ms} | busy_messages()]
+      {:xqlite_busy, %{retries: retries, elapsed_ms: elapsed_ms}} ->
+        [{retries, elapsed_ms} | busy_messages()]
     after
       0 -> []
     end

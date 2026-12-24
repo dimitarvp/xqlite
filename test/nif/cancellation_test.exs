@@ -111,9 +111,9 @@ defmodule Xqlite.NIF.CancellationTest do
         {:ok, token} = NIF.create_cancel_token()
         {:ok, _hook} = Xqlite.register_progress_hook(conn, self(), every_n: 1000)
         slow = Task.async(fn -> NIF.query_cancellable(conn, @slow_query, [], [token]) end)
-        assert_receive {:xqlite_progress, _, _}, @await_timeout
+        assert_receive {:xqlite_progress, %{}}, @await_timeout
         reader = Task.async(fn -> NIF.autocommit(conn) end)
-        for _ <- 1..20, do: assert_receive({:xqlite_progress, _, _}, @await_timeout)
+        for _ <- 1..20, do: assert_receive({:xqlite_progress, %{}}, @await_timeout)
         assert Task.yield(reader, 0) == nil
         :ok = NIF.cancel_operation(token)
         assert {:error, :operation_cancelled} = Task.await(slow, @await_timeout)
@@ -355,7 +355,7 @@ defmodule Xqlite.NIF.CancellationTest do
     {:ok, token} = NIF.create_cancel_token()
     {:ok, ticks} = NIF.register_progress_hook(conn, self(), 1_000_000, nil)
     task = Task.async(fn -> nif_fun.(conn, token) end)
-    assert_receive {:xqlite_progress, _count, _elapsed_ms}, @await_timeout
+    assert_receive {:xqlite_progress, %{}}, @await_timeout
     assert :ok = NIF.cancel_operation(token)
     assert {:error, :operation_cancelled} == Task.await(task, @await_timeout)
     assert :ok = NIF.unregister_progress_hook(conn, ticks)

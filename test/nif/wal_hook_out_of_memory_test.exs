@@ -18,7 +18,7 @@ defmodule Xqlite.NIF.WalHookOutOfMemoryTest do
   test "a wal_autocheckpoint write keeps the subscribers wherever it runs out of memory" do
     assert {:ok, conn} = Xqlite.open(tmp_db_path("walhook_out_of_memory"))
     assert :ok = Xqlite.execute_batch(conn, "CREATE TABLE t(id INTEGER PRIMARY KEY)")
-    assert {:ok, hook} = XqliteNIF.register_wal_hook(conn, self())
+    assert {:ok, hook} = XqliteNIF.register_wal_hook(conn, self(), nil)
     assert :ok = Xqlite.Pragma.put(conn, :hard_heap_limit, @heap_limit)
     statements = use_up_small_allocations(conn)
 
@@ -55,7 +55,7 @@ defmodule Xqlite.NIF.WalHookOutOfMemoryTest do
     value = "5" <> String.duplicate(" ", spaces)
     answer = XqliteNIF.set_pragma(conn, "wal_autocheckpoint", value)
     assert {:ok, 1} = XqliteNIF.execute(conn, "INSERT INTO t DEFAULT VALUES", [])
-    assert_receive {:xqlite_wal, "main", _pages}, 5_000
+    assert_receive {:xqlite_wal, %{db_name: "main"}}, 5_000
 
     case answer do
       {:ok, 5} -> :fits

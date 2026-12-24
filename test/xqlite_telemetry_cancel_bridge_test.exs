@@ -255,7 +255,7 @@ defmodule Xqlite.XqliteTelemetryCancelBridgeTest do
 
   describe "subscription-API contract for the bridge" do
     test "bridge does not interfere with direct hook subscribers", %{conn: conn} do
-      {:ok, _h_direct} = XqliteNIF.register_commit_hook(conn, self())
+      {:ok, _h_direct} = XqliteNIF.register_commit_hook(conn, self(), nil)
 
       {:ok, bridge} = Xqlite.Telemetry.bridge(conn, hooks: [:commit])
 
@@ -263,7 +263,7 @@ defmodule Xqlite.XqliteTelemetryCancelBridgeTest do
 
       :ok = XqliteNIF.execute_batch(conn, "CREATE TABLE t(id INTEGER);")
 
-      assert_receive {:xqlite_commit}
+      assert_receive {:xqlite_commit, %{}}
 
       assert_receive {:telemetry_event, [:xqlite, :hook, :commit], _, _}
 

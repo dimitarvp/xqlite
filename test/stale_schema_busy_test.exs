@@ -81,7 +81,7 @@ defmodule Xqlite.StaleSchemaBusyTest do
     {probe, holder} = locked_probe(path)
     {:ok, _} = Xqlite.register_busy_observer(probe, self())
     task = Task.async(fn -> call.(probe) end)
-    assert_receive {:xqlite_busy, 0, _}, 5_000
+    assert_receive {:xqlite_busy, %{retries: 0}}, 5_000
     :ok = Xqlite.commit(holder)
     Task.await(task)
   end

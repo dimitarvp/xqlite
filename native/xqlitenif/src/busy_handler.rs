@@ -1,10 +1,10 @@
+use crate::atoms;
 use crate::authorizer;
 use crate::connection::XqliteConn;
 use crate::error::XqliteError;
-use crate::hook_util;
+use crate::hook_util::{self, HookSubscriber};
 use rusqlite::{Connection, ffi};
-use rustler::sys::{enif_make_int64, enif_make_tuple_from_array};
-use rustler::types::LocalPid;
+use rustler::sys::enif_make_int64;
 use std::mem::DropGuard;
 use std::os::raw::{c_int, c_void};
 use std::sync::Arc;
@@ -72,7 +72,7 @@ pub(crate) struct BusyPolicy {
 /// read. Plain snapshot-build-swap is sufficient; no copy-on-write list.
 pub(crate) struct BusySlotState {
     policy: Option<BusyPolicy>,
-    observers: Vec<(u64, LocalPid)>,
+    observers: Vec<(u64, HookSubscriber)>,
     fallback_timeout_ms: u64,
     flags: Arc<BusySlotFlags>,
 }
@@ -159,27 +159,6 @@ fn read_busy_timeout(conn: &Connection, flags: &BusySlotFlags) -> Result<u64, Xq
     })
 }
 
-/// Send `{:xqlite_busy, retries, elapsed_ms}` to `pid`. Fire-and-forget.
-///
-/// # Safety
-///
-/// Sends with a NULL `caller_env`, which `hook_util`'s module doc covers.
-/// All data is copied into `msg_env` before the send; no references are
-/// retained across the call.
-unsafe fn send_busy_to_pid(pid: &LocalPid, retries: u32, elapsed_ms: u64) {
-    // SAFETY: all enif_* calls operate on a freshly allocated msg_env.
-    unsafe {
-        hook_util::send_message_to_pid(pid, |msg_env| {
-            let tag = hook_util::make_atom(msg_env, b"xqlite_busy");
-            let retries_term = enif_make_int64(msg_env, retries as i64);
-            let elapsed_term = enif_make_int64(msg_env, elapsed_ms as i64);
-
-            let elements = [tag, retries_term, elapsed_term];
-            Some(enif_make_tuple_from_array(msg_env, elements.as_ptr(), 3))
-        });
-    }
-}
-
 /// Takes the busy slot as the connection opens, with the timeout it has
 /// (rusqlite opens every connection with 5000 ms), and puts on the authorizer
 /// that notices a `busy_timeout` written as SQL. Callers hold the connection Mutex.
@@ -195,9 +174,16 @@ pub(crate) fn delay(handle: &XqliteConn, retries: u32, elapsed_ms: u64) -> Optio
     // SAFETY: a non-null slot pointer always points to a live BusySlotState;
     // the connection Mutex the caller holds excludes its reclamation.
     let state = unsafe { current.as_ref() }?;
-    for (_handle, pid) in &state.observers {
-        // SAFETY: see `send_busy_to_pid`; this runs inside a DirtyIo NIF.
-        unsafe { send_busy_to_pid(pid, retries, elapsed_ms) };
+    for (_handle, observer) in &state.observers {
+        // SAFETY: the terms are made in the message environment, inside a DirtyIo NIF.
+        unsafe {
+            hook_util::send_hook_message(observer, atoms::xqlite_busy(), |env| {
+                [
+                    (atoms::retries(), enif_make_int64(env, retries.into())),
+                    (atoms::elapsed_ms(), enif_make_int64(env, elapsed_ms as i64)),
+                ]
+            });
+        }
     }
     match &state.policy {
         None => fallback_delay_ms(retries, state.fallback_timeout_ms),
@@ -269,16 +255,15 @@ pub(crate) fn kept_timeout(handle: &XqliteConn) -> Option<u64> {
     unsafe { current.as_ref() }.map(|state| state.fallback_timeout_ms)
 }
 
-/// Register an observer pid; returns its unregistration handle.
 /// Callers must hold the connection Mutex.
 pub(crate) fn register_observer(
     conn: &Connection,
     handle: &XqliteConn,
-    pid: LocalPid,
+    observer: HookSubscriber,
 ) -> Result<u64, XqliteError> {
     let mut next = snapshot(handle);
     let observer_handle = handle.busy_flags.next_observer_handle();
-    next.observers.push((observer_handle, pid));
+    next.observers.push((observer_handle, observer));
     swap_in(conn, handle, next)?;
     Ok(observer_handle)
 }
@@ -291,7 +276,8 @@ pub(crate) fn unregister_observer(
     observer_handle: u64,
 ) -> Result<(), XqliteError> {
     let mut next = snapshot(handle);
-    next.observers.retain(|(h, _pid)| *h != observer_handle);
+    next.observers
+        .retain(|(h, _observer)| *h != observer_handle);
     swap_in(conn, handle, next)
 }
 

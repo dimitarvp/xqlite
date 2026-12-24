@@ -32,11 +32,11 @@
 //!   releasing the `Arc`, so the pointer is always valid while it is
 //!   reachable from the dispatch.
 
+use crate::atoms;
 use crate::error::XqliteError;
-use crate::hook_util::{self, HookList};
+use crate::hook_util::{self, HookList, HookSubscriber};
 use rusqlite::ffi;
-use rustler::sys::{enif_make_int64, enif_make_tuple_from_array};
-use rustler::types::LocalPid;
+use rustler::sys::enif_make_int64;
 use std::os::raw::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
@@ -78,17 +78,10 @@ impl CancelSubscriber {
     }
 }
 
-/// One tick-event subscriber.
-///
-/// `tag_bytes` stores the atom's UTF-8 bytes (extracted from
-/// `Atom.to_string/1` on the Elixir side). The C callback recreates
-/// the atom in the message env via `enif_make_atom_len`, sidestepping
-/// the cross-env atom-handle problem.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct TickSubscriber {
-    pub(crate) pid: LocalPid,
+    pub(crate) subscriber: HookSubscriber,
     pub(crate) every_n: u32,
-    pub(crate) tag_bytes: Option<Vec<u8>>,
     /// Counts how many times *this* subscriber's branch in the C
     /// callback has fired. Decimated emit happens when
     /// `count.is_multiple_of(every_n)`. `AtomicU64` so we never
@@ -97,23 +90,12 @@ pub(crate) struct TickSubscriber {
     pub(crate) install_instant: Instant,
 }
 
-impl std::fmt::Debug for TickSubscriber {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TickSubscriber")
-            .field("every_n", &self.every_n)
-            .field("tag_bytes", &self.tag_bytes)
-            .field("count", &self.count.load(Ordering::Relaxed))
-            .finish()
-    }
-}
-
 impl TickSubscriber {
     /// `every_n` must be >= 1; callers validate at the NIF boundary.
-    pub(crate) fn new(pid: LocalPid, every_n: u32, tag_bytes: Option<Vec<u8>>) -> Self {
+    pub(crate) fn new(subscriber: HookSubscriber, every_n: u32) -> Self {
         Self {
-            pid,
+            subscriber,
             every_n,
-            tag_bytes,
             count: std::sync::Arc::new(AtomicU64::new(0)),
             install_instant: Instant::now(),
         }
@@ -275,14 +257,14 @@ unsafe extern "C" fn progress_dispatch_callback(user_data: *mut c_void) -> c_int
                     let n = entry.state.count.fetch_add(1, Ordering::Relaxed);
                     if n.is_multiple_of(entry.state.every_n as u64) {
                         let elapsed_ms =
-                            entry.state.install_instant.elapsed().as_millis() as u64;
-                        // SAFETY: send_tick_to_pid uses a fresh msg_env.
-                        send_tick_to_pid(
-                            &entry.state.pid,
-                            entry.state.tag_bytes.as_deref(),
-                            n,
-                            elapsed_ms,
-                        );
+                            entry.state.install_instant.elapsed().as_millis() as i64;
+                        let to = &entry.state.subscriber;
+                        hook_util::send_hook_message(to, atoms::xqlite_progress(), |env| {
+                            [
+                                (atoms::callback_count(), enif_make_int64(env, n as i64)),
+                                (atoms::elapsed_ms(), enif_make_int64(env, elapsed_ms)),
+                            ]
+                        });
                     }
                 });
             }
@@ -290,44 +272,6 @@ unsafe extern "C" fn progress_dispatch_callback(user_data: *mut c_void) -> c_int
 
         0
     })
-}
-
-/// Send `{:xqlite_progress, tag, count, elapsed_ms}` (or
-/// `{:xqlite_progress, count, elapsed_ms}` if no tag was supplied at
-/// registration) to `pid`. Fire-and-forget.
-///
-/// # Safety
-///
-/// Sends with a NULL `caller_env`, as "Sending from a callback" in
-/// `hook_util`'s module doc covers.
-unsafe fn send_tick_to_pid(
-    pid: &LocalPid,
-    tag_bytes: Option<&[u8]>,
-    count: u64,
-    elapsed_ms: u64,
-) {
-    // SAFETY: all enif_* calls operate on a freshly allocated msg_env.
-    unsafe {
-        hook_util::send_message_to_pid(pid, |msg_env| {
-            let event_tag = hook_util::make_atom(msg_env, b"xqlite_progress");
-            let count_term = enif_make_int64(msg_env, count as i64);
-            let elapsed_term = enif_make_int64(msg_env, elapsed_ms as i64);
-
-            let msg = match tag_bytes {
-                Some(bytes) => {
-                    let user_tag = hook_util::make_atom(msg_env, bytes);
-                    let elements = [event_tag, user_tag, count_term, elapsed_term];
-                    enif_make_tuple_from_array(msg_env, elements.as_ptr(), 4)
-                }
-                None => {
-                    let elements = [event_tag, count_term, elapsed_term];
-                    enif_make_tuple_from_array(msg_env, elements.as_ptr(), 3)
-                }
-            };
-
-            Some(msg)
-        });
-    }
 }
 
 #[cfg(test)]

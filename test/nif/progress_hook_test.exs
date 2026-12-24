@@ -67,9 +67,9 @@ defmodule Xqlite.NIF.ProgressHookTest do
       end
 
       test "a busy observer's handle is never issued twice", %{conn: conn} do
-        {:ok, first} = NIF.register_busy_observer(conn, self())
+        {:ok, first} = NIF.register_busy_observer(conn, self(), nil)
         :ok = NIF.unregister_busy_observer(conn, first)
-        {:ok, second} = NIF.register_busy_observer(conn, self())
+        {:ok, second} = NIF.register_busy_observer(conn, self(), nil)
         assert {first, second} == {1, 2}
       end
 
@@ -92,24 +92,27 @@ defmodule Xqlite.NIF.ProgressHookTest do
         {:ok, conn: conn}
       end
 
-      test "fires {:xqlite_progress, count, elapsed_ms} (no tag)", %{conn: conn} do
+      test "a message holds both counts, and a nil tag where none was given", %{conn: conn} do
         {:ok, handle} = NIF.register_progress_hook(conn, self(), 1, nil)
 
         :ok = run_workload(conn)
 
-        assert_receive {:xqlite_progress, count, elapsed_ms}, 2_000
+        assert_receive {:xqlite_progress,
+                        %{callback_count: count, elapsed_ms: elapsed_ms, tag: nil}},
+                       2_000
+
         assert is_integer(count) and count >= 0
         assert is_integer(elapsed_ms) and elapsed_ms >= 0
 
         :ok = NIF.unregister_progress_hook(conn, handle)
       end
 
-      test "fires {:xqlite_progress, tag, count, elapsed_ms} when tag set", %{conn: conn} do
-        {:ok, handle} = NIF.register_progress_hook(conn, self(), 1, "worker_42")
+      test "a message holds the tag that was given", %{conn: conn} do
+        {:ok, handle} = NIF.register_progress_hook(conn, self(), 1, :worker_42)
 
         :ok = run_workload(conn)
 
-        assert_receive {:xqlite_progress, :worker_42, count, _elapsed_ms}, 2_000
+        assert_receive {:xqlite_progress, %{callback_count: count, tag: :worker_42}}, 2_000
         assert is_integer(count) and count >= 0
 
         :ok = NIF.unregister_progress_hook(conn, handle)
@@ -117,8 +120,8 @@ defmodule Xqlite.NIF.ProgressHookTest do
 
       test "decimation: every_n=10 emits ~10× fewer events than every_n=1",
            %{conn: conn} do
-        {:ok, h1} = NIF.register_progress_hook(conn, self(), 1, "tight")
-        {:ok, h10} = NIF.register_progress_hook(conn, self(), 10, "loose")
+        {:ok, h1} = NIF.register_progress_hook(conn, self(), 1, :tight)
+        {:ok, h10} = NIF.register_progress_hook(conn, self(), 10, :loose)
 
         :ok = run_workload(conn)
         Process.sleep(50)
@@ -141,7 +144,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
 
       test "count is monotonically non-decreasing within a subscriber",
            %{conn: conn} do
-        {:ok, handle} = NIF.register_progress_hook(conn, self(), 1, "mono")
+        {:ok, handle} = NIF.register_progress_hook(conn, self(), 1, :mono)
 
         :ok = run_workload(conn)
         Process.sleep(50)
@@ -169,8 +172,8 @@ defmodule Xqlite.NIF.ProgressHookTest do
       end
 
       test "two subscribers each receive their own messages", %{conn: conn} do
-        {:ok, h1} = NIF.register_progress_hook(conn, self(), 1, "alpha")
-        {:ok, h2} = NIF.register_progress_hook(conn, self(), 1, "beta")
+        {:ok, h1} = NIF.register_progress_hook(conn, self(), 1, :alpha)
+        {:ok, h2} = NIF.register_progress_hook(conn, self(), 1, :beta)
 
         :ok = run_workload(conn)
         Process.sleep(50)
@@ -187,8 +190,8 @@ defmodule Xqlite.NIF.ProgressHookTest do
       end
 
       test "unregistering one subscriber leaves the other working", %{conn: conn} do
-        {:ok, h1} = NIF.register_progress_hook(conn, self(), 1, "kept")
-        {:ok, h2} = NIF.register_progress_hook(conn, self(), 1, "removed")
+        {:ok, h1} = NIF.register_progress_hook(conn, self(), 1, :kept)
+        {:ok, h2} = NIF.register_progress_hook(conn, self(), 1, :removed)
 
         :ok = NIF.unregister_progress_hook(conn, h2)
 
@@ -210,8 +213,8 @@ defmodule Xqlite.NIF.ProgressHookTest do
         listener_a = spawn_collector()
         listener_b = spawn_collector()
 
-        {:ok, h_a} = NIF.register_progress_hook(conn, listener_a, 1, "a")
-        {:ok, h_b} = NIF.register_progress_hook(conn, listener_b, 1, "b")
+        {:ok, h_a} = NIF.register_progress_hook(conn, listener_a, 1, :a)
+        {:ok, h_b} = NIF.register_progress_hook(conn, listener_b, 1, :b)
 
         :ok = run_workload(conn)
         Process.sleep(50)
@@ -246,8 +249,8 @@ defmodule Xqlite.NIF.ProgressHookTest do
 
         live = spawn_collector()
 
-        {:ok, h_dead} = NIF.register_progress_hook(conn, dead, 1, "dead_tag")
-        {:ok, h_live} = NIF.register_progress_hook(conn, live, 1, "live_tag")
+        {:ok, h_dead} = NIF.register_progress_hook(conn, dead, 1, :dead_tag)
+        {:ok, h_live} = NIF.register_progress_hook(conn, live, 1, :live_tag)
 
         :ok = run_workload(conn)
         Process.sleep(50)
@@ -268,11 +271,11 @@ defmodule Xqlite.NIF.ProgressHookTest do
             forwarder_loop(test_pid)
           end)
 
-        {:ok, handle} = NIF.register_progress_hook(conn, forwarder, 1, "fwd")
+        {:ok, handle} = NIF.register_progress_hook(conn, forwarder, 1, :fwd)
 
         :ok = run_workload(conn)
 
-        assert_receive {:forwarded_progress, {:xqlite_progress, :fwd, _, _}}, 2_000
+        assert_receive {:forwarded_progress, {:xqlite_progress, %{tag: :fwd}}}, 2_000
 
         :ok = NIF.unregister_progress_hook(conn, handle)
       end
@@ -293,21 +296,21 @@ defmodule Xqlite.NIF.ProgressHookTest do
 
         Task.await_many(tasks, 10_000)
 
-        {:ok, h} = NIF.register_progress_hook(conn, self(), 1, "post_concurrent")
+        {:ok, h} = NIF.register_progress_hook(conn, self(), 1, :post_concurrent)
         :ok = run_workload(conn)
-        assert_receive {:xqlite_progress, :post_concurrent, _, _}, 2_000
+        assert_receive {:xqlite_progress, %{tag: :post_concurrent}}, 2_000
         :ok = NIF.unregister_progress_hook(conn, h)
       end
 
       test "survives 50 rapid register/unregister cycles", %{conn: conn} do
         for _ <- 1..50 do
-          {:ok, h} = NIF.register_progress_hook(conn, self(), 1, "cycle")
+          {:ok, h} = NIF.register_progress_hook(conn, self(), 1, :cycle)
           :ok = NIF.unregister_progress_hook(conn, h)
         end
 
-        {:ok, h} = NIF.register_progress_hook(conn, self(), 1, "final")
+        {:ok, h} = NIF.register_progress_hook(conn, self(), 1, :final)
         :ok = run_workload(conn)
-        assert_receive {:xqlite_progress, :final, _, _}, 2_000
+        assert_receive {:xqlite_progress, %{tag: :final}}, 2_000
         :ok = NIF.unregister_progress_hook(conn, h)
       end
     end
@@ -340,7 +343,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
       end)
 
       listener1 = spawn_collector()
-      {:ok, _h1} = NIF.register_progress_hook(conn1, listener1, 1, "c1")
+      {:ok, _h1} = NIF.register_progress_hook(conn1, listener1, 1, :c1)
 
       :ok = run_workload(conn2)
       Process.sleep(50)
@@ -364,7 +367,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
 
     test "cancel signal interrupts query while tick subscriber is registered",
          %{conn: conn} do
-      {:ok, tick_h} = NIF.register_progress_hook(conn, self(), 1, "co_tick")
+      {:ok, tick_h} = NIF.register_progress_hook(conn, self(), 1, :co_tick)
 
       {:ok, token} = NIF.create_cancel_token()
       :ok = NIF.cancel_operation(token)
@@ -382,7 +385,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
 
     test "tick subscriber fires during a cancellable query (no cancel signal)",
          %{conn: conn} do
-      {:ok, tick_h} = NIF.register_progress_hook(conn, self(), 1, "co_tick2")
+      {:ok, tick_h} = NIF.register_progress_hook(conn, self(), 1, :co_tick2)
       {:ok, token} = NIF.create_cancel_token()
 
       {:ok, _} =
@@ -393,7 +396,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
           [token]
         )
 
-      assert_receive {:xqlite_progress, :co_tick2, _, _}, 2_000
+      assert_receive {:xqlite_progress, %{tag: :co_tick2}}, 2_000
 
       :ok = NIF.unregister_progress_hook(conn, tick_h)
     end
@@ -406,12 +409,12 @@ defmodule Xqlite.NIF.ProgressHookTest do
       {:ok, conn: conn}
     end
 
-    test "accepts atom tag and converts to string for the NIF", %{conn: conn} do
+    test "a tag that is not ASCII comes back as the atom it was", %{conn: conn} do
       {:ok, handle} =
-        Xqlite.register_progress_hook(conn, self(), every_n: 1, tag: :worker_99)
+        Xqlite.register_progress_hook(conn, self(), every_n: 1, tag: :работник)
 
       :ok = run_workload(conn)
-      assert_receive {:xqlite_progress, :worker_99, _, _}, 2_000
+      assert_receive {:xqlite_progress, %{tag: :работник}}, 2_000
 
       :ok = Xqlite.unregister_progress_hook(conn, handle)
     end
@@ -463,7 +466,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
 
   # The model is the live handles and every one issued in the run, newest first.
   defp observe(conn, :register, {live, issued}) do
-    assert {:ok, handle} = NIF.register_busy_observer(conn, self())
+    assert {:ok, handle} = NIF.register_busy_observer(conn, self(), nil)
     assert handle >= 1 and handle not in issued
     {[handle | live], [handle | issued]}
   end
@@ -533,11 +536,8 @@ defmodule Xqlite.NIF.ProgressHookTest do
 
   defp do_drain(acc) do
     receive do
-      {:xqlite_progress, tag, count, elapsed_ms} ->
+      {:xqlite_progress, %{callback_count: count, elapsed_ms: elapsed_ms, tag: tag}} ->
         do_drain([{tag, count, elapsed_ms} | acc])
-
-      {:xqlite_progress, count, elapsed_ms} ->
-        do_drain([{nil, count, elapsed_ms} | acc])
     after
       100 -> Enum.reverse(acc)
     end
@@ -553,11 +553,8 @@ defmodule Xqlite.NIF.ProgressHookTest do
         send(from, {:collected, Enum.reverse(acc)})
         collector_loop(acc)
 
-      {:xqlite_progress, tag, count, elapsed_ms} ->
+      {:xqlite_progress, %{callback_count: count, elapsed_ms: elapsed_ms, tag: tag}} ->
         collector_loop([{tag, count, elapsed_ms} | acc])
-
-      {:xqlite_progress, count, elapsed_ms} ->
-        collector_loop([{nil, count, elapsed_ms} | acc])
     end
   end
 
@@ -573,11 +570,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
 
   defp forwarder_loop(target) do
     receive do
-      {:xqlite_progress, _, _, _} = event ->
-        send(target, {:forwarded_progress, event})
-        forwarder_loop(target)
-
-      {:xqlite_progress, _, _} = event ->
+      {:xqlite_progress, %{}} = event ->
         send(target, {:forwarded_progress, event})
         forwarder_loop(target)
     end

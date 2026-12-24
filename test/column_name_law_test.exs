@@ -128,10 +128,10 @@ defmodule Xqlite.ColumnNameLawTest do
     on_exit(fn -> Enum.each([a, b], &NIF.close/1) end)
     :ok = NIF.execute_batch(a, "CREATE TABLE t(a, b, c); INSERT INTO t VALUES (1, 2, 3);")
     stream = Xqlite.stream(a, @sql, [], on_error: :emit_error)
-    {:ok, _observer} = NIF.register_busy_observer(a, self())
+    {:ok, _observer} = NIF.register_busy_observer(a, self(), nil)
     :ok = NIF.execute_batch(b, "BEGIN EXCLUSIVE;")
     query = Task.async(fn -> Xqlite.query(a, "INSERT INTO t VALUES (7, 8, 9) RETURNING *") end)
-    assert_receive {:xqlite_busy, _retries, _elapsed_ms}, 5_000
+    assert_receive {:xqlite_busy, %{}}, 5_000
     :ok = NIF.execute_batch(b, "ALTER TABLE t RENAME COLUMN b TO z; COMMIT;")
     changed = {:columns_changed, %{expected: ["a", "b", "c"], live: ["a", "z", "c"]}}
     assert {:error, ^changed} = Task.await(query)

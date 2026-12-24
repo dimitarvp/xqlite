@@ -2,6 +2,7 @@
 
 pub(crate) mod atoms {
     rustler::atoms! {
+        action,
         all,
         alter_table,
         analyze,
@@ -29,6 +30,7 @@ pub(crate) mod atoms {
         cache_used_shared,
         cache_write,
         call,
+        callback_count,
         cannot_convert_atom_to_string,
         changes,
         checkpointed_pages,
@@ -72,6 +74,7 @@ pub(crate) mod atoms {
         database_busy,
         database_locked,
         date,
+        db_name,
         desc,
         detach,
         detail,
@@ -236,6 +239,7 @@ pub(crate) mod atoms {
         retries,
         retry,
         row,
+        rowid,
         rows,
         rows_produced,
         rows_visited,
@@ -267,6 +271,7 @@ pub(crate) mod atoms {
         table,
         table_changed,
         table_exists,
+        tag,
         target_type,
         tempbuf_spill,
         text,
@@ -284,6 +289,7 @@ pub(crate) mod atoms {
         value_too_large,
         value_type,
         vm_step,
+        wal_pages,
         wall_time_ns,
         write,
         unexpected_value,

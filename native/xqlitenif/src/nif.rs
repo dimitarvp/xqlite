@@ -6,6 +6,7 @@ use crate::cancel::{ProgressHandlerGuard, XqliteCancelToken, cancel_if_signalled
 use crate::connection::{self, ChildHandle, XqliteConn, XqliteQueryResult};
 use crate::error::XqliteError;
 use crate::explain_analyze::{self, ExplainAnalyze};
+use crate::hook_util::HookSubscriber;
 use crate::pragma;
 use crate::query;
 use crate::schema::{
@@ -21,7 +22,7 @@ use rusqlite::ffi;
 use rusqlite::serialize::OwnedData;
 use rusqlite::session::ConflictAction;
 use rustler::{
-    Encoder, Env, NifResult, ResourceArc, Term, TermType,
+    Atom, Encoder, Env, NifResult, ResourceArc, Term, TermType,
     types::{
         atom::{error, ok},
         map::map_new,
@@ -343,9 +344,10 @@ fn register_busy_observer(
     env: Env<'_>,
     handle: ResourceArc<XqliteConn>,
     pid: rustler::LocalPid,
+    tag: Atom,
 ) -> Term<'_> {
     let result = connection::with_conn(&handle, |conn| {
-        busy_handler::register_observer(conn, &handle, pid)
+        busy_handler::register_observer(conn, &handle, HookSubscriber { pid, tag })
     });
     match result {
         Ok(id) => (ok(), id).encode(env),
@@ -1500,8 +1502,8 @@ fn sqlite_version() -> Result<String, XqliteError> {
 }
 
 #[rustler::nif]
-fn register_log_hook(env: Env<'_>, pid: rustler::LocalPid) -> Term<'_> {
-    match crate::log_hook::register(pid) {
+fn register_log_hook(env: Env<'_>, pid: rustler::LocalPid, tag: Atom) -> Term<'_> {
+    match crate::log_hook::register(HookSubscriber { pid, tag }) {
         Ok(id) => (ok(), id).encode(env),
         Err(err) => (error(), err).encode(env),
     }
@@ -1517,9 +1519,10 @@ fn register_update_hook(
     env: Env<'_>,
     handle: ResourceArc<XqliteConn>,
     pid: rustler::LocalPid,
+    tag: Atom,
 ) -> Term<'_> {
     let result = connection::with_conn(&handle, |_conn| {
-        crate::update_hook::register(&handle.update_hook, pid)
+        Ok(handle.update_hook.register(HookSubscriber { pid, tag }))
     });
     match result {
         Ok(id) => (ok(), id).encode(env),
@@ -1530,7 +1533,7 @@ fn register_update_hook(
 #[rustler::nif(schedule = "DirtyIo")]
 fn unregister_update_hook(env: Env<'_>, handle: ResourceArc<XqliteConn>, id: u64) -> Term<'_> {
     let result = connection::with_conn(&handle, |_conn| {
-        crate::update_hook::unregister(&handle.update_hook, id);
+        handle.update_hook.unregister(id);
         Ok(())
     });
     singular_ok_or_error_tuple(env, result)
@@ -1541,9 +1544,10 @@ fn register_wal_hook(
     env: Env<'_>,
     handle: ResourceArc<XqliteConn>,
     pid: rustler::LocalPid,
+    tag: Atom,
 ) -> Term<'_> {
     let result = connection::with_conn(&handle, |_conn| {
-        crate::wal_hook::register(&handle.wal_hook.list, pid)
+        Ok(handle.wal_hook.list.register(HookSubscriber { pid, tag }))
     });
     match result {
         Ok(id) => (ok(), id).encode(env),
@@ -1554,7 +1558,7 @@ fn register_wal_hook(
 #[rustler::nif(schedule = "DirtyIo")]
 fn unregister_wal_hook(env: Env<'_>, handle: ResourceArc<XqliteConn>, id: u64) -> Term<'_> {
     let result = connection::with_conn(&handle, |_conn| {
-        crate::wal_hook::unregister(&handle.wal_hook.list, id);
+        handle.wal_hook.list.unregister(id);
         Ok(())
     });
     singular_ok_or_error_tuple(env, result)
@@ -1565,9 +1569,10 @@ fn register_commit_hook(
     env: Env<'_>,
     handle: ResourceArc<XqliteConn>,
     pid: rustler::LocalPid,
+    tag: Atom,
 ) -> Term<'_> {
     let result = connection::with_conn(&handle, |_conn| {
-        crate::commit_hook::register(&handle.commit_hook, pid)
+        Ok(handle.commit_hook.register(HookSubscriber { pid, tag }))
     });
     match result {
         Ok(id) => (ok(), id).encode(env),
@@ -1578,7 +1583,7 @@ fn register_commit_hook(
 #[rustler::nif(schedule = "DirtyIo")]
 fn unregister_commit_hook(env: Env<'_>, handle: ResourceArc<XqliteConn>, id: u64) -> Term<'_> {
     let result = connection::with_conn(&handle, |_conn| {
-        crate::commit_hook::unregister(&handle.commit_hook, id);
+        handle.commit_hook.unregister(id);
         Ok(())
     });
     singular_ok_or_error_tuple(env, result)
@@ -1589,9 +1594,10 @@ fn register_rollback_hook(
     env: Env<'_>,
     handle: ResourceArc<XqliteConn>,
     pid: rustler::LocalPid,
+    tag: Atom,
 ) -> Term<'_> {
     let result = connection::with_conn(&handle, |_conn| {
-        crate::rollback_hook::register(&handle.rollback_hook, pid)
+        Ok(handle.rollback_hook.register(HookSubscriber { pid, tag }))
     });
     match result {
         Ok(id) => (ok(), id).encode(env),
@@ -1606,7 +1612,7 @@ fn unregister_rollback_hook(
     id: u64,
 ) -> Term<'_> {
     let result = connection::with_conn(&handle, |_conn| {
-        crate::rollback_hook::unregister(&handle.rollback_hook, id);
+        handle.rollback_hook.unregister(id);
         Ok(())
     });
     singular_ok_or_error_tuple(env, result)
@@ -1618,7 +1624,7 @@ fn register_progress_hook(
     handle: ResourceArc<XqliteConn>,
     pid: rustler::LocalPid,
     every_n: u32,
-    tag: MaybeTextArg,
+    tag: Atom,
 ) -> Term<'_> {
     if every_n == 0 {
         let err = XqliteError::InvalidOption {
@@ -1629,11 +1635,9 @@ fn register_progress_hook(
     }
 
     let result = connection::with_conn(&handle, |_conn| {
-        let tag_bytes = tag.into_option().map(|text| text.into_bytes());
-        let subscriber =
-            crate::progress_dispatch::TickSubscriber::new(pid, every_n, tag_bytes);
-        let id = handle.progress_dispatch.ticks.register(subscriber);
-        Ok(id)
+        let subscriber = HookSubscriber { pid, tag };
+        let ticks = crate::progress_dispatch::TickSubscriber::new(subscriber, every_n);
+        Ok(handle.progress_dispatch.ticks.register(ticks))
     });
 
     match result {

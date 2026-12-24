@@ -68,7 +68,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
     Process.sleep(30)
     :ok = Xqlite.commit(holder)
 
-    assert_receive {:xqlite_busy, first_retries, first_elapsed}, 500
+    assert_receive {:xqlite_busy, %{retries: first_retries, elapsed_ms: first_elapsed}}, 500
     assert is_integer(first_retries) and first_retries >= 0
     assert is_integer(first_elapsed) and first_elapsed >= 0
 
@@ -88,7 +88,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
 
     assert match?({:error, _}, result)
 
-    assert_receive {:xqlite_busy, _, _}, 2_000
+    assert_receive {:xqlite_busy, %{}}, 2_000
 
     :ok = Xqlite.commit(holder)
     :ok = NIF.close(holder)
@@ -121,7 +121,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
              Xqlite.execute(probe, "INSERT INTO t VALUES (1)")
 
     {:messages, messages} = Process.info(self(), :messages)
-    assert {:xqlite_busy, 1, elapsed_ms} = List.last(messages)
+    assert {:xqlite_busy, %{retries: 1, elapsed_ms: elapsed_ms}} = List.last(messages)
     assert elapsed_ms < 5_000
 
     :ok = Xqlite.commit(holder)
@@ -144,7 +144,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
     {:ok, _handle} = Xqlite.register_busy_observer(probe, self())
     {:ok, 0} = NIF.execute(holder, "BEGIN IMMEDIATE", [])
     assert {:error, {:database_busy, %{code: 5}}} = Xqlite.optimize(probe)
-    assert_received {:xqlite_busy, 0, _}
+    assert_received {:xqlite_busy, %{retries: 0}}
     assert {:ok, true} = Xqlite.autocommit(probe)
     {:ok, 0} = NIF.execute(holder, "ROLLBACK", [])
     assert :ok = Xqlite.optimize(probe)
@@ -162,7 +162,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
       {:ok, _handle} = Xqlite.register_busy_observer(probe, self())
       {:ok, 0} = NIF.execute(holder, "BEGIN IMMEDIATE", [])
       assert {:error, {:database_busy, %{code: 5}}} = apply_two.()
-      assert_received {:xqlite_busy, 0, _}
+      assert_received {:xqlite_busy, %{retries: 0}}
       assert {:ok, true} = Xqlite.autocommit(probe)
       {:ok, 0} = NIF.execute(holder, "ROLLBACK", [])
       assert :ok = apply_two.()
@@ -200,7 +200,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
     assert match?({:error, _}, result)
     # No policy → no retry loop; the observation fires, busy surfaces fast.
     assert elapsed < 1_000
-    assert_receive {:xqlite_busy, _, _}, 2_000
+    assert_receive {:xqlite_busy, %{}}, 2_000
 
     :ok = Xqlite.commit(holder)
     :ok = NIF.close(holder)
@@ -222,7 +222,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
     assert elapsed < 1_000
 
     # The observer registered by prime_contention still fires.
-    assert_receive {:xqlite_busy, _, _}, 2_000
+    assert_receive {:xqlite_busy, %{}}, 2_000
 
     :ok = Xqlite.commit(holder)
     :ok = NIF.close(holder)
@@ -249,7 +249,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
 
     assert match?({:error, _}, result)
     assert elapsed < 1_000
-    refute_received {:xqlite_busy, _, _}
+    refute_received {:xqlite_busy, _}
 
     :ok = Xqlite.commit(holder)
     :ok = NIF.close(holder)
@@ -368,7 +368,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
     forwarder =
       spawn(fn ->
         receive do
-          {:xqlite_busy, _, _} = event ->
+          {:xqlite_busy, %{}} = event ->
             send(test_pid, {:forwarded_busy, event})
         end
       end)
@@ -383,7 +383,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
 
     {:error, _} = Xqlite.execute(probe, "INSERT INTO t VALUES (1)")
 
-    assert_receive {:forwarded_busy, {:xqlite_busy, _, _}}, 500
+    assert_receive {:forwarded_busy, {:xqlite_busy, %{}}}, 500
 
     :ok = Xqlite.commit(holder)
     :ok = NIF.close(holder)
@@ -423,7 +423,8 @@ defmodule Xqlite.NIF.BusyHandlerTest do
     events = get_collected(collector)
     assert length(events) > 1, "need multiple retries to test monotonicity"
 
-    elapsed_sequence = Enum.map(events, fn {:xqlite_busy, _retries, elapsed} -> elapsed end)
+    elapsed_sequence =
+      Enum.map(events, fn {:xqlite_busy, %{elapsed_ms: elapsed}} -> elapsed end)
 
     Enum.zip(elapsed_sequence, Enum.drop(elapsed_sequence, 1))
     |> Enum.each(fn {earlier, later} ->
@@ -431,7 +432,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
              "elapsed_ms went backwards: #{earlier} -> #{later}"
     end)
 
-    retries_sequence = Enum.map(events, fn {:xqlite_busy, r, _} -> r end)
+    retries_sequence = Enum.map(events, fn {:xqlite_busy, %{retries: r}} -> r end)
     # retries is the SQLite count param; it starts at 0 and monotonically grows.
     assert retries_sequence == Enum.sort(retries_sequence)
 
@@ -459,11 +460,11 @@ defmodule Xqlite.NIF.BusyHandlerTest do
 
     # First callback of the fresh contention: retries == 0, and its elapsed_ms is
     # measured from THIS event, not from the 600 ms-old install.
-    assert_receive {:xqlite_busy, 0, first_elapsed}, 2_000
+    assert_receive {:xqlite_busy, %{retries: 0, elapsed_ms: first_elapsed}}, 2_000
     assert first_elapsed < 400
 
     # It genuinely keeps retrying (pre-fix it gave up right after the first).
-    assert_receive {:xqlite_busy, second_retries, _}, 2_000
+    assert_receive {:xqlite_busy, %{retries: second_retries}}, 2_000
     assert second_retries >= 1
 
     :ok = Xqlite.commit(holder)
@@ -520,7 +521,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
     assert elapsed >= 250 and elapsed < 2_500,
            "waited #{elapsed} ms, expected about 300 and never the 5000 ms default"
 
-    assert_receive {:xqlite_busy, _, _}, 2_000
+    assert_receive {:xqlite_busy, %{}}, 2_000
 
     :ok = Xqlite.commit(holder)
     :ok = NIF.close(holder)
@@ -575,7 +576,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
 
     assert {:error, {:database_busy, _}} = result
     assert elapsed >= 30 and elapsed < 2_500, "waited #{elapsed} ms, expected about 60"
-    assert_receive {:xqlite_busy, _, _}, 2_000
+    assert_receive {:xqlite_busy, %{}}, 2_000
 
     :ok = Xqlite.commit(holder)
     :ok = NIF.close(holder)
@@ -603,7 +604,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
     assert elapsed >= 250 and elapsed < 2_500,
            "waited #{elapsed} ms, expected about 300"
 
-    assert_receive {:xqlite_busy, _, _}, 2_000
+    assert_receive {:xqlite_busy, %{}}, 2_000
 
     :ok = Xqlite.unregister_busy_observer(probe, handle)
     assert {:ok, 300} = NIF.get_pragma(probe, "busy_timeout")
@@ -678,7 +679,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
 
     assert {:error, {:database_busy, _}} = result
     assert elapsed < 1_000, "waited #{elapsed} ms, expected no wait at all"
-    assert_receive {:xqlite_busy, _, _}, 2_000
+    assert_receive {:xqlite_busy, %{}}, 2_000
 
     :ok = Xqlite.unregister_busy_observer(probe, handle)
     assert {:ok, 0} = NIF.get_pragma(probe, "busy_timeout")
@@ -753,7 +754,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
 
     # A second retry comes only when a wait is kept: with none kept the
     # call gives up at retry 0.
-    assert_receive {:xqlite_busy, 1, _}, 5_000
+    assert_receive {:xqlite_busy, %{retries: 1}}, 5_000
 
     :ok = Xqlite.remove_authorizer(probe)
     :ok = Xqlite.unregister_busy_observer(probe, handle)
@@ -849,7 +850,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
         send(from, {:collected, Enum.reverse(acc)})
         collector_loop(acc)
 
-      {:xqlite_busy, _, _} = event ->
+      {:xqlite_busy, %{}} = event ->
         collector_loop([event | acc])
     end
   end

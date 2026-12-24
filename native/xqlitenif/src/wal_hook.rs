@@ -1,15 +1,14 @@
 //! Multi-subscriber dispatch for SQLite's WAL hook.
 //!
 //! Same shape as `progress_dispatch`: one C callback registered at
-//! connection open, walks a `HookList<WalSubscriber>` per fire. rusqlite
+//! connection open, walks a `HookList<HookSubscriber>` per fire. rusqlite
 //! 0.39's `Connection::wal_hook` accepts a bare `fn` (no closure
 //! capture), so we drop to FFI.
 
-use crate::error::XqliteError;
-use crate::hook_util::{self, HookList};
+use crate::atoms;
+use crate::hook_util::{self, HookList, HookSubscriber};
 use rusqlite::{Connection, ffi};
-use rustler::sys::{enif_make_int64, enif_make_tuple_from_array};
-use rustler::types::LocalPid;
+use rustler::sys::enif_make_int64;
 use std::os::raw::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -31,7 +30,7 @@ const DEFAULT_WAL_AUTOCHECKPOINT_PAGES: i32 = 1000;
 /// threshold checkpoint itself (mirroring `sqlite3WalDefaultHook`).
 #[derive(Debug)]
 pub(crate) struct WalDispatch {
-    pub(crate) list: HookList<WalSubscriber>,
+    pub(crate) list: HookList<HookSubscriber>,
     pub(crate) autocheckpoint_pages: AtomicI32,
 }
 
@@ -41,23 +40,6 @@ impl WalDispatch {
             list: HookList::new(),
             autocheckpoint_pages: AtomicI32::new(DEFAULT_WAL_AUTOCHECKPOINT_PAGES),
         }
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct WalSubscriber {
-    pub(crate) pid: LocalPid,
-}
-
-impl std::fmt::Debug for WalSubscriber {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WalSubscriber").finish()
-    }
-}
-
-impl WalSubscriber {
-    pub(crate) fn new(pid: LocalPid) -> Self {
-        Self { pid }
     }
 }
 
@@ -91,7 +73,12 @@ unsafe extern "C" fn wal_hook_callback(
         // mutex is held; no concurrent unregister can free the snapshot).
         unsafe {
             dispatch.list.for_each_snapshot(|entry| {
-                send_wal_to_pid(&entry.state.pid, name, pages);
+                hook_util::send_hook_message(&entry.state, atoms::xqlite_wal(), |env| {
+                    [
+                        (atoms::db_name(), hook_util::make_binary(env, name)),
+                        (atoms::wal_pages(), enif_make_int64(env, pages.into())),
+                    ]
+                });
             });
         }
 
@@ -122,26 +109,6 @@ unsafe extern "C" fn wal_hook_callback(
     })
 }
 
-/// Send `{:xqlite_wal, db_name, pages}` to `pid`. Fire-and-forget.
-///
-/// # Safety
-///
-/// Sends with a NULL `caller_env`, as "Sending from a callback" in
-/// `hook_util`'s module doc covers.
-unsafe fn send_wal_to_pid(pid: &LocalPid, db_name: &[u8], pages: c_int) {
-    // SAFETY: all enif_* calls operate on a freshly allocated msg_env.
-    unsafe {
-        hook_util::send_message_to_pid(pid, |msg_env| {
-            let tag = hook_util::make_atom(msg_env, b"xqlite_wal");
-            let db_term = hook_util::make_binary(msg_env, db_name);
-            let pages_term = enif_make_int64(msg_env, pages as i64);
-
-            let elements = [tag, db_term, pages_term];
-            Some(enif_make_tuple_from_array(msg_env, elements.as_ptr(), 3))
-        });
-    }
-}
-
 /// Register the WAL callback on a SQLite connection. Called once at
 /// open, and again whenever the `wal_autocheckpoint` PRAGMA runs via
 /// `set_pragma` (the PRAGMA installs SQLite's internal hook in our
@@ -160,18 +127,4 @@ pub(crate) unsafe fn install_callback(conn: &Connection, dispatch: &WalDispatch)
     unsafe {
         ffi::sqlite3_wal_hook(conn.handle(), Some(wal_hook_callback), user_data);
     }
-}
-
-/// Add a WAL subscriber. Returns the handle the caller passes to
-/// `unregister` to remove it.
-pub(crate) fn register(
-    list: &HookList<WalSubscriber>,
-    pid: LocalPid,
-) -> Result<u64, XqliteError> {
-    Ok(list.register(WalSubscriber::new(pid)))
-}
-
-/// Remove a WAL subscriber. Idempotent — unknown handles are no-ops.
-pub(crate) fn unregister(list: &HookList<WalSubscriber>, id: u64) {
-    let _ = list.unregister(id);
 }

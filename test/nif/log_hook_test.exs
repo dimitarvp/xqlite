@@ -11,18 +11,18 @@ defmodule Xqlite.NIF.LogHookTest do
   # semantics means tests in this file don't interfere as long as
   # collectors are spawned per-test.
 
-  describe "register_log_hook/1" do
+  describe "register_log_hook/2" do
     test "returns {:ok, integer_handle}" do
       with_log_handle(fn ->
-        assert {:ok, h} = NIF.register_log_hook(self())
+        assert {:ok, h} = NIF.register_log_hook(self(), nil)
         assert is_integer(h) and h > 0
         h
       end)
     end
 
     test "two subscribers each get distinct handles" do
-      {:ok, h1} = NIF.register_log_hook(self())
-      {:ok, h2} = NIF.register_log_hook(self())
+      {:ok, h1} = NIF.register_log_hook(self(), nil)
+      {:ok, h2} = NIF.register_log_hook(self(), nil)
       assert h1 != h2
       :ok = NIF.unregister_log_hook(h1)
       :ok = NIF.unregister_log_hook(h2)
@@ -31,13 +31,13 @@ defmodule Xqlite.NIF.LogHookTest do
 
   describe "unregister_log_hook/1" do
     test "returns :ok after a hook was registered" do
-      {:ok, h} = NIF.register_log_hook(self())
+      {:ok, h} = NIF.register_log_hook(self(), nil)
       assert :ok = NIF.unregister_log_hook(h)
     end
 
     test "is idempotent — unknown handle still :ok" do
       assert :ok = NIF.unregister_log_hook(999_999)
-      {:ok, h} = NIF.register_log_hook(self())
+      {:ok, h} = NIF.register_log_hook(self(), nil)
       assert :ok = NIF.unregister_log_hook(h)
       assert :ok = NIF.unregister_log_hook(h)
     end
@@ -56,13 +56,13 @@ defmodule Xqlite.NIF.LogHookTest do
         {:ok, conn: conn}
       end
 
-      test "delivers {:xqlite_log, code, message} to registered pid", %{conn: conn} do
+      test "delivers the code and the message to registered pid", %{conn: conn} do
         with_log_handle(fn ->
-          {:ok, h} = NIF.register_log_hook(self())
+          {:ok, h} = NIF.register_log_hook(self(), nil)
 
           trigger_autoindex_warning(conn)
 
-          assert_receive {:xqlite_log, code, message}, 2_000
+          assert_receive {:xqlite_log, %{code: code, message: message}}, 2_000
           assert is_integer(code)
           assert is_binary(message)
           h
@@ -71,9 +71,9 @@ defmodule Xqlite.NIF.LogHookTest do
 
       test "message contains autoindex context", %{conn: conn} do
         with_log_handle(fn ->
-          {:ok, h} = NIF.register_log_hook(self())
+          {:ok, h} = NIF.register_log_hook(self(), nil)
           trigger_autoindex_warning(conn)
-          assert_receive {:xqlite_log, _code, message}, 2_000
+          assert_receive {:xqlite_log, %{message: message}}, 2_000
           assert message =~ "automatic index"
           h
         end)
@@ -93,11 +93,18 @@ defmodule Xqlite.NIF.LogHookTest do
           for i <- 1..30,
               do: {:ok, 1} = NIF.execute(conn, "INSERT INTO log_n VALUES ('v#{i}')", [])
 
-          {:ok, h} = NIF.register_log_hook(self())
+          {:ok, h} = NIF.register_log_hook(self(), nil)
           join = "SELECT count(*) FROM log_n AS a NATURAL JOIN log_n AS b"
           {:ok, _} = NIF.query(conn, join, [])
           {:messages, messages} = Process.info(self(), :messages)
-          assert [message | _] = for({:xqlite_log, 284, m} <- messages, m =~ "log_n(", do: m)
+
+          assert [message | _] =
+                   for(
+                     {:xqlite_log, %{code: 284, message: m}} <- messages,
+                     m =~ "log_n(",
+                     do: m
+                   )
+
           assert :binary.match(message, <<"x", 0xE9>>) != :nomatch
           assert :binary.match(message, <<"x", 0xEF, 0xBF, 0xBD>>) == :nomatch
           h
@@ -105,20 +112,20 @@ defmodule Xqlite.NIF.LogHookTest do
       end
 
       test "stops delivery after unregister_log_hook/1", %{conn: conn} do
-        {:ok, h} = NIF.register_log_hook(self())
+        {:ok, h} = NIF.register_log_hook(self(), nil)
         :ok = NIF.unregister_log_hook(h)
 
         trigger_autoindex_warning(conn)
 
-        refute_receive {:xqlite_log, _, _}, 500
+        refute_receive {:xqlite_log, _}, 500
       end
 
       test "two subscribers each receive every event", %{conn: conn} do
         listener_a = spawn_log_collector()
         listener_b = spawn_log_collector()
 
-        {:ok, h_a} = NIF.register_log_hook(listener_a)
-        {:ok, h_b} = NIF.register_log_hook(listener_b)
+        {:ok, h_a} = NIF.register_log_hook(listener_a, nil)
+        {:ok, h_b} = NIF.register_log_hook(listener_b, nil)
 
         trigger_autoindex_warning(conn)
 
@@ -135,8 +142,8 @@ defmodule Xqlite.NIF.LogHookTest do
         listener_kept = spawn_log_collector()
         listener_removed = spawn_log_collector()
 
-        {:ok, h_kept} = NIF.register_log_hook(listener_kept)
-        {:ok, h_removed} = NIF.register_log_hook(listener_removed)
+        {:ok, h_kept} = NIF.register_log_hook(listener_kept, nil)
+        {:ok, h_removed} = NIF.register_log_hook(listener_removed, nil)
 
         :ok = NIF.unregister_log_hook(h_removed)
 
@@ -157,8 +164,8 @@ defmodule Xqlite.NIF.LogHookTest do
 
         live = spawn_log_collector()
 
-        {:ok, h_dead} = NIF.register_log_hook(dead_pid)
-        {:ok, h_live} = NIF.register_log_hook(live)
+        {:ok, h_dead} = NIF.register_log_hook(dead_pid, nil)
+        {:ok, h_live} = NIF.register_log_hook(live, nil)
 
         trigger_autoindex_warning(conn)
 
@@ -170,21 +177,21 @@ defmodule Xqlite.NIF.LogHookTest do
 
       test "error code is SQLITE_WARNING_AUTOINDEX (284)", %{conn: conn} do
         with_log_handle(fn ->
-          {:ok, h} = NIF.register_log_hook(self())
+          {:ok, h} = NIF.register_log_hook(self(), nil)
           trigger_autoindex_warning(conn)
-          assert_receive {:xqlite_log, 284, _message}, 2_000
+          assert_receive {:xqlite_log, %{code: 284}}, 2_000
           h
         end)
       end
 
       test "re-register after unregister works", %{conn: conn} do
-        {:ok, h1} = NIF.register_log_hook(self())
+        {:ok, h1} = NIF.register_log_hook(self(), nil)
         :ok = NIF.unregister_log_hook(h1)
 
         with_log_handle(fn ->
-          {:ok, h2} = NIF.register_log_hook(self())
+          {:ok, h2} = NIF.register_log_hook(self(), nil)
           trigger_autoindex_warning(conn)
-          assert_receive {:xqlite_log, _, _}, 2_000
+          assert_receive {:xqlite_log, %{}}, 2_000
           h2
         end)
       end
@@ -197,11 +204,11 @@ defmodule Xqlite.NIF.LogHookTest do
             log_forwarder_loop(test_pid)
           end)
 
-        {:ok, h} = NIF.register_log_hook(server)
+        {:ok, h} = NIF.register_log_hook(server, nil)
 
         trigger_autoindex_warning(conn)
 
-        assert_receive {:forwarded_log, {:xqlite_log, code, message}}, 2_000
+        assert_receive {:forwarded_log, {:xqlite_log, %{code: code, message: message}}}, 2_000
         assert is_integer(code)
         assert is_binary(message)
 
@@ -221,14 +228,14 @@ defmodule Xqlite.NIF.LogHookTest do
 
       test "survives 50 rapid register/unregister cycles", %{conn: conn} do
         for _ <- 1..50 do
-          {:ok, h} = NIF.register_log_hook(self())
+          {:ok, h} = NIF.register_log_hook(self(), nil)
           :ok = NIF.unregister_log_hook(h)
         end
 
         with_log_handle(fn ->
-          {:ok, h} = NIF.register_log_hook(self())
+          {:ok, h} = NIF.register_log_hook(self(), nil)
           trigger_autoindex_warning(conn)
-          assert_receive {:xqlite_log, 284, _}, 2_000
+          assert_receive {:xqlite_log, %{code: 284}}, 2_000
           h
         end)
       end
@@ -239,7 +246,7 @@ defmodule Xqlite.NIF.LogHookTest do
           Enum.map(1..10, fn _ ->
             Task.async(fn ->
               for _ <- 1..20 do
-                {:ok, h} = NIF.register_log_hook(self())
+                {:ok, h} = NIF.register_log_hook(self(), nil)
                 NIF.unregister_log_hook(h)
               end
             end)
@@ -248,9 +255,9 @@ defmodule Xqlite.NIF.LogHookTest do
         Task.await_many(tasks, 10_000)
 
         with_log_handle(fn ->
-          {:ok, h} = NIF.register_log_hook(self())
+          {:ok, h} = NIF.register_log_hook(self(), nil)
           trigger_autoindex_warning(conn)
-          assert_receive {:xqlite_log, 284, _}, 2_000
+          assert_receive {:xqlite_log, %{code: 284}}, 2_000
           h
         end)
       end
@@ -260,7 +267,7 @@ defmodule Xqlite.NIF.LogHookTest do
   describe "multiple databases" do
     test "events from N databases all reach a single subscriber" do
       with_log_handle(fn ->
-        {:ok, h} = NIF.register_log_hook(self())
+        {:ok, h} = NIF.register_log_hook(self(), nil)
 
         conns =
           for _ <- 1..3 do
@@ -275,7 +282,7 @@ defmodule Xqlite.NIF.LogHookTest do
         messages = collect_messages(3, 2_000)
         assert length(messages) >= 3
 
-        Enum.each(messages, fn {:xqlite_log, code, message} ->
+        Enum.each(messages, fn {:xqlite_log, %{code: code, message: message}} ->
           assert is_integer(code)
           assert is_binary(message)
         end)
@@ -318,7 +325,7 @@ defmodule Xqlite.NIF.LogHookTest do
 
   defp log_collector_loop(acc) do
     receive do
-      {:xqlite_log, _code, _msg} = event ->
+      {:xqlite_log, %{}} = event ->
         log_collector_loop([event | acc])
 
       {:get_messages, from} ->
@@ -349,7 +356,7 @@ defmodule Xqlite.NIF.LogHookTest do
     wait = max(deadline - now, 0)
 
     receive do
-      {:xqlite_log, _code, _msg} = event ->
+      {:xqlite_log, %{}} = event ->
         do_collect(remaining - 1, deadline, [event | acc])
     after
       wait -> Enum.reverse(acc)
@@ -358,7 +365,7 @@ defmodule Xqlite.NIF.LogHookTest do
 
   defp log_forwarder_loop(target) do
     receive do
-      {:xqlite_log, _, _} = event ->
+      {:xqlite_log, %{}} = event ->
         send(target, {:forwarded_log, event})
         log_forwarder_loop(target)
     end

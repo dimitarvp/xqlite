@@ -17,7 +17,7 @@ defmodule Xqlite.NIF.RollbackHookTest do
       end
 
       test "register / unregister returns handle and is idempotent", %{conn: conn} do
-        assert {:ok, h} = NIF.register_rollback_hook(conn, self())
+        assert {:ok, h} = NIF.register_rollback_hook(conn, self(), nil)
         assert is_integer(h) and h > 0
         assert :ok = NIF.unregister_rollback_hook(conn, h)
         assert :ok = NIF.unregister_rollback_hook(conn, h)
@@ -27,13 +27,13 @@ defmodule Xqlite.NIF.RollbackHookTest do
       test "single subscriber fires on explicit rollback", %{conn: conn} do
         :ok = NIF.execute_batch(conn, "CREATE TABLE t(id INTEGER PRIMARY KEY);")
 
-        {:ok, h} = NIF.register_rollback_hook(conn, self())
+        {:ok, h} = NIF.register_rollback_hook(conn, self(), nil)
 
         :ok = NIF.begin(conn, :deferred)
         {:ok, 1} = NIF.execute(conn, "INSERT INTO t DEFAULT VALUES", [])
         :ok = NIF.rollback(conn)
 
-        assert_receive {:xqlite_rollback}, 500
+        assert_receive {:xqlite_rollback, %{}}, 500
 
         :ok = NIF.unregister_rollback_hook(conn, h)
       end
@@ -41,13 +41,13 @@ defmodule Xqlite.NIF.RollbackHookTest do
       test "does not fire on commit", %{conn: conn} do
         :ok = NIF.execute_batch(conn, "CREATE TABLE t(id INTEGER PRIMARY KEY);")
 
-        {:ok, h} = NIF.register_rollback_hook(conn, self())
+        {:ok, h} = NIF.register_rollback_hook(conn, self(), nil)
 
         :ok = NIF.begin(conn, :deferred)
         {:ok, 1} = NIF.execute(conn, "INSERT INTO t DEFAULT VALUES", [])
         :ok = NIF.commit(conn)
 
-        refute_receive {:xqlite_rollback}, 100
+        refute_receive {:xqlite_rollback, _}, 100
 
         :ok = NIF.unregister_rollback_hook(conn, h)
       end
@@ -55,17 +55,17 @@ defmodule Xqlite.NIF.RollbackHookTest do
       test "unregister stops delivery to that subscriber", %{conn: conn} do
         :ok = NIF.execute_batch(conn, "CREATE TABLE t(id INTEGER PRIMARY KEY);")
 
-        {:ok, h} = NIF.register_rollback_hook(conn, self())
+        {:ok, h} = NIF.register_rollback_hook(conn, self(), nil)
 
         :ok = NIF.begin(conn, :deferred)
         :ok = NIF.rollback(conn)
-        assert_receive {:xqlite_rollback}, 500
+        assert_receive {:xqlite_rollback, %{}}, 500
 
         :ok = NIF.unregister_rollback_hook(conn, h)
 
         :ok = NIF.begin(conn, :deferred)
         :ok = NIF.rollback(conn)
-        refute_receive {:xqlite_rollback}, 100
+        refute_receive {:xqlite_rollback, _}, 100
       end
 
       test "multiple sequential rollbacks each fire exactly once per subscriber",
@@ -73,7 +73,7 @@ defmodule Xqlite.NIF.RollbackHookTest do
         :ok = NIF.execute_batch(conn, "CREATE TABLE t(id INTEGER PRIMARY KEY);")
 
         collector = spawn_collector()
-        {:ok, h} = NIF.register_rollback_hook(conn, collector)
+        {:ok, h} = NIF.register_rollback_hook(conn, collector, nil)
 
         for i <- 1..5 do
           :ok = NIF.begin(conn, :deferred)
@@ -92,8 +92,8 @@ defmodule Xqlite.NIF.RollbackHookTest do
         listener_a = spawn_collector()
         listener_b = spawn_collector()
 
-        {:ok, h_a} = NIF.register_rollback_hook(conn, listener_a)
-        {:ok, h_b} = NIF.register_rollback_hook(conn, listener_b)
+        {:ok, h_a} = NIF.register_rollback_hook(conn, listener_a, nil)
+        {:ok, h_b} = NIF.register_rollback_hook(conn, listener_b, nil)
 
         :ok = NIF.begin(conn, :deferred)
         :ok = NIF.rollback(conn)
@@ -114,8 +114,8 @@ defmodule Xqlite.NIF.RollbackHookTest do
         listener_kept = spawn_collector()
         listener_removed = spawn_collector()
 
-        {:ok, h_kept} = NIF.register_rollback_hook(conn, listener_kept)
-        {:ok, h_removed} = NIF.register_rollback_hook(conn, listener_removed)
+        {:ok, h_kept} = NIF.register_rollback_hook(conn, listener_kept, nil)
+        {:ok, h_removed} = NIF.register_rollback_hook(conn, listener_removed, nil)
 
         :ok = NIF.unregister_rollback_hook(conn, h_removed)
 
@@ -138,8 +138,8 @@ defmodule Xqlite.NIF.RollbackHookTest do
 
         live = spawn_collector()
 
-        {:ok, h_dead} = NIF.register_rollback_hook(conn, dead)
-        {:ok, h_live} = NIF.register_rollback_hook(conn, live)
+        {:ok, h_dead} = NIF.register_rollback_hook(conn, dead, nil)
+        {:ok, h_live} = NIF.register_rollback_hook(conn, live, nil)
 
         :ok = NIF.begin(conn, :deferred)
         :ok = NIF.rollback(conn)
@@ -161,12 +161,12 @@ defmodule Xqlite.NIF.RollbackHookTest do
             forwarder_loop(test_pid)
           end)
 
-        {:ok, h} = NIF.register_rollback_hook(conn, forwarder)
+        {:ok, h} = NIF.register_rollback_hook(conn, forwarder, nil)
 
         :ok = NIF.begin(conn, :deferred)
         :ok = NIF.rollback(conn)
 
-        assert_receive {:forwarded_rollback, {:xqlite_rollback}}, 500
+        assert_receive {:forwarded_rollback, {:xqlite_rollback, %{}}}, 500
 
         :ok = NIF.unregister_rollback_hook(conn, h)
       end
@@ -175,16 +175,16 @@ defmodule Xqlite.NIF.RollbackHookTest do
         :ok = NIF.execute_batch(conn, "CREATE TABLE t(id INTEGER PRIMARY KEY);")
 
         for _ <- 1..50 do
-          {:ok, h} = NIF.register_rollback_hook(conn, self())
+          {:ok, h} = NIF.register_rollback_hook(conn, self(), nil)
           :ok = NIF.unregister_rollback_hook(conn, h)
         end
 
-        {:ok, h} = NIF.register_rollback_hook(conn, self())
+        {:ok, h} = NIF.register_rollback_hook(conn, self(), nil)
 
         :ok = NIF.begin(conn, :deferred)
         :ok = NIF.rollback(conn)
 
-        assert_receive {:xqlite_rollback}, 500
+        assert_receive {:xqlite_rollback, %{}}, 500
 
         :ok = NIF.unregister_rollback_hook(conn, h)
       end
@@ -197,7 +197,7 @@ defmodule Xqlite.NIF.RollbackHookTest do
           Enum.map(1..10, fn _ ->
             Task.async(fn ->
               for _ <- 1..20 do
-                {:ok, h} = NIF.register_rollback_hook(conn, self())
+                {:ok, h} = NIF.register_rollback_hook(conn, self(), nil)
                 NIF.unregister_rollback_hook(conn, h)
               end
             end)
@@ -205,10 +205,10 @@ defmodule Xqlite.NIF.RollbackHookTest do
 
         Task.await_many(tasks, 10_000)
 
-        {:ok, h} = NIF.register_rollback_hook(conn, self())
+        {:ok, h} = NIF.register_rollback_hook(conn, self(), nil)
         :ok = NIF.begin(conn, :deferred)
         :ok = NIF.rollback(conn)
-        assert_receive {:xqlite_rollback}, 500
+        assert_receive {:xqlite_rollback, %{}}, 500
 
         :ok = NIF.unregister_rollback_hook(conn, h)
       end
@@ -216,7 +216,7 @@ defmodule Xqlite.NIF.RollbackHookTest do
       test "ROLLBACK TO SAVEPOINT does NOT fire the hook", %{conn: conn} do
         :ok = NIF.execute_batch(conn, "CREATE TABLE t(id INTEGER PRIMARY KEY);")
 
-        {:ok, h} = NIF.register_rollback_hook(conn, self())
+        {:ok, h} = NIF.register_rollback_hook(conn, self(), nil)
 
         :ok = NIF.begin(conn, :deferred)
         {:ok, 1} = NIF.execute(conn, "INSERT INTO t VALUES (1)", [])
@@ -228,10 +228,10 @@ defmodule Xqlite.NIF.RollbackHookTest do
 
         # SQLite documented behavior: rollback_hook is NOT invoked for
         # ROLLBACK TO SAVEPOINT, only for outer-transaction rollbacks.
-        refute_receive {:xqlite_rollback}, 100
+        refute_receive {:xqlite_rollback, _}, 100
 
         :ok = NIF.rollback(conn)
-        assert_receive {:xqlite_rollback}, 500
+        assert_receive {:xqlite_rollback, %{}}, 500
 
         :ok = NIF.unregister_rollback_hook(conn, h)
       end
@@ -240,21 +240,21 @@ defmodule Xqlite.NIF.RollbackHookTest do
            %{conn: conn} do
         stmt = doomed_write(conn)
         assert :ok = NIF.close(conn)
-        assert_receive {:xqlite_rollback}, 1_000
+        assert_receive {:xqlite_rollback, %{}}, 1_000
         assert :ok = NIF.stmt_finalize(stmt)
       end
 
       test "each attempt to write two databases, the second locked, tells once", %{conn: conn} do
         {path, other} = file_with_a_table()
         {:ok, _} = Xqlite.execute(conn, "ATTACH DATABASE ?1 AS file", [path])
-        {:ok, _} = NIF.register_rollback_hook(conn, self())
+        {:ok, _} = NIF.register_rollback_hook(conn, self(), nil)
         :ok = Xqlite.put_busy_timeout(conn, 50)
         :ok = NIF.begin(other, :immediate)
 
         for call <- [&Xqlite.execute(&1, "ANALYZE"), &Xqlite.begin(&1, :immediate)] do
           assert {:error, {:database_busy, %{retries: retries}}} = call.(conn)
-          for _ <- 0..retries, do: assert_receive({:xqlite_rollback}, 5_000)
-          refute_receive {:xqlite_rollback}, 100
+          for _ <- 0..retries, do: assert_receive({:xqlite_rollback, %{}}, 5_000)
+          refute_receive {:xqlite_rollback, _}, 100
         end
       end
 
@@ -262,8 +262,8 @@ defmodule Xqlite.NIF.RollbackHookTest do
         {path, other} = file_with_a_table()
         begin_write(conn, path, self())
         assert :ok = NIF.close(conn)
-        for _ <- 1..2, do: assert_receive({:xqlite_rollback}, 5_000)
-        refute_receive {:xqlite_rollback}, 100
+        for _ <- 1..2, do: assert_receive({:xqlite_rollback, %{}}, 5_000)
+        refute_receive {:xqlite_rollback, _}, 100
         assert {:ok, %{rows: []}} = Xqlite.query(other, "SELECT x FROM t")
       end
 
@@ -284,8 +284,8 @@ defmodule Xqlite.NIF.RollbackHookTest do
         # The insert waits, up to its busy timeout, for the lock the drop gives up.
         assert {:ok, %{changes: 1}} = Xqlite.execute(other, "INSERT INTO t VALUES ('other')")
         assert {:ok, %{rows: [["other"]]}} = Xqlite.query(other, "SELECT x FROM t")
-        for _ <- 1..2, do: assert_receive({:xqlite_rollback}, 5_000)
-        refute_receive {:xqlite_rollback}, 100
+        for _ <- 1..2, do: assert_receive({:xqlite_rollback, %{}}, 5_000)
+        refute_receive {:xqlite_rollback, _}, 100
       end
     end
   end
@@ -296,7 +296,7 @@ defmodule Xqlite.NIF.RollbackHookTest do
       :ok = XqliteNIF.close(conn)
 
       assert {:error, :connection_closed} =
-               XqliteNIF.register_rollback_hook(conn, self())
+               XqliteNIF.register_rollback_hook(conn, self(), nil)
     end
 
     test "unregister on closed connection returns error" do
@@ -321,7 +321,7 @@ defmodule Xqlite.NIF.RollbackHookTest do
       :ok = XqliteNIF.execute_batch(conn2, "CREATE TABLE t(id INTEGER PRIMARY KEY);")
 
       listener1 = spawn_collector()
-      {:ok, _h1} = XqliteNIF.register_rollback_hook(conn1, listener1)
+      {:ok, _h1} = XqliteNIF.register_rollback_hook(conn1, listener1, nil)
 
       :ok = XqliteNIF.begin(conn2, :deferred)
       :ok = XqliteNIF.rollback(conn2)
@@ -343,7 +343,7 @@ defmodule Xqlite.NIF.RollbackHookTest do
         pid INTEGER REFERENCES p (id) DEFERRABLE INITIALLY DEFERRED);
       """)
 
-    {:ok, _} = NIF.register_rollback_hook(conn, self())
+    {:ok, _} = NIF.register_rollback_hook(conn, self(), nil)
     {:ok, stmt} = NIF.stmt_prepare(conn, "INSERT INTO c (pid) VALUES (99) RETURNING id")
     {:row, _} = NIF.stmt_step(stmt)
     stmt
@@ -360,7 +360,7 @@ defmodule Xqlite.NIF.RollbackHookTest do
   end
 
   defp begin_write(conn, path, subscriber) do
-    for _ <- 1..2, do: {:ok, _} = NIF.register_rollback_hook(conn, subscriber)
+    for _ <- 1..2, do: {:ok, _} = NIF.register_rollback_hook(conn, subscriber, nil)
     {:ok, _} = Xqlite.execute(conn, "ATTACH DATABASE ?1 AS file", [path])
     :ok = NIF.begin(conn, :immediate)
     {:ok, _} = Xqlite.execute(conn, "INSERT INTO file.t VALUES ('w')")
@@ -377,7 +377,7 @@ defmodule Xqlite.NIF.RollbackHookTest do
         send(from, {:collected, Enum.reverse(acc)})
         collector_loop(acc)
 
-      {:xqlite_rollback} = event ->
+      {:xqlite_rollback, %{}} = event ->
         collector_loop([event | acc])
     end
   end
@@ -394,7 +394,7 @@ defmodule Xqlite.NIF.RollbackHookTest do
 
   defp forwarder_loop(target) do
     receive do
-      {:xqlite_rollback} = event ->
+      {:xqlite_rollback, %{}} = event ->
         send(target, {:forwarded_rollback, event})
         forwarder_loop(target)
     end

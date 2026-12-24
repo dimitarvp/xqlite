@@ -61,11 +61,11 @@ defmodule Xqlite.NIF.ChildDropTest do
   end
 
   test "a collected write that meets a lock is rolled back at once", %{a: a, c: c} do
-    {:ok, _} = NIF.register_rollback_hook(a, self())
+    {:ok, _} = NIF.register_rollback_hook(a, self(), nil)
     reader = c |> prepare("SELECT x FROM u") |> step()
     Process.put(:children, [child(a, {:write, "aux.u"})])
     collect(:children)
-    assert_receive {:xqlite_rollback}, 5_000
+    assert_receive {:xqlite_rollback, %{}}, 5_000
     :ok = NIF.stmt_finalize(reader)
     assert {:ok, :none} = Xqlite.txn_state(a, "aux")
     assert {:ok, %{rows: [[0]]}} = Xqlite.query(c, "SELECT count(*) FROM u WHERE x = 'w'")
@@ -167,7 +167,7 @@ defmodule Xqlite.NIF.ChildDropTest do
     Process.put(:children, [child(a, :stmt)])
     Process.put(:write, child(b, {:write, "t"}))
     insert = Task.async(fn -> Xqlite.execute(a, "INSERT INTO t VALUES ('from a')") end)
-    assert_receive {:xqlite_busy, _, _}, 10_000
+    assert_receive {:xqlite_busy, %{}}, 10_000
     collect(:children)
     collect(:write)
     assert {:ok, %Xqlite.Result{changes: 1}} = Task.await(insert, 20_000)
@@ -197,7 +197,7 @@ defmodule Xqlite.NIF.ChildDropTest do
   end
 
   property "a release no caller asked for never waits and keeps the busy setup", %{a: a, c: c} do
-    {:ok, _} = NIF.register_rollback_hook(c, self())
+    {:ok, _} = NIF.register_rollback_hook(c, self(), nil)
 
     check all(
             timeout <- member_of([0, 20, 60_000]),
@@ -214,14 +214,14 @@ defmodule Xqlite.NIF.ChildDropTest do
       {:ok, %{rows: [[before]]}} = Xqlite.query(c, "SELECT count(*) FROM u WHERE x = 'w'")
       Process.put(:children, [child(c, {:write, "u"})])
       collect(:children)
-      if held, do: assert_receive({:xqlite_rollback}, 5_000)
+      if held, do: assert_receive({:xqlite_rollback, %{}}, 5_000)
       if held, do: :ok = NIF.stmt_finalize(reader)
       grown = before + if(held, do: 0, else: 1)
 
       assert {:ok, %{rows: [[^grown]]}} =
                Xqlite.query(c, "SELECT count(*) FROM u WHERE x = 'w'")
 
-      refute_received {:xqlite_rollback}
+      refute_received {:xqlite_rollback, _}
       assert {:ok, ^timeout} = Xqlite.get_busy_timeout(c)
       if observer, do: contend(a, c, policy)
       :ok = Xqlite.remove_busy_policy(c)
@@ -233,8 +233,8 @@ defmodule Xqlite.NIF.ChildDropTest do
   defp contend(a, c, policy) do
     :ok = Xqlite.begin(a, :immediate)
     insert = Task.async(fn -> Xqlite.execute(c, "INSERT INTO u (x) VALUES ('c')") end)
-    assert_receive {:xqlite_busy, _, _}, 5_000
-    if policy, do: assert_receive({:xqlite_busy, _, _}, 5_000)
+    assert_receive {:xqlite_busy, %{}}, 5_000
+    if policy, do: assert_receive({:xqlite_busy, %{}}, 5_000)
     :ok = Xqlite.rollback(a)
     Task.await(insert, 10_000)
     flush_busy()
@@ -280,7 +280,7 @@ defmodule Xqlite.NIF.ChildDropTest do
     :ok = Xqlite.begin(b, :immediate)
     {:ok, _} = Xqlite.execute(b, "INSERT INTO t VALUES ('from b')")
     insert = Task.async(fn -> Xqlite.execute(a, "INSERT INTO t VALUES ('from a')") end)
-    assert_receive {:xqlite_busy, _, _}, 10_000
+    assert_receive {:xqlite_busy, %{}}, 10_000
     drop.()
     :ok = Xqlite.commit(b)
     Task.await(insert, 20_000)
@@ -299,7 +299,7 @@ defmodule Xqlite.NIF.ChildDropTest do
 
   defp flush_busy do
     receive do
-      {:xqlite_busy, _, _} -> flush_busy()
+      {:xqlite_busy, %{}} -> flush_busy()
     after
       0 -> :ok
     end

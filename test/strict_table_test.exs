@@ -2316,7 +2316,7 @@ defmodule Xqlite.StrictTableTest do
   defp rebuild_while(conn, actions) do
     parent = self()
     other = spawn_link(fn -> send(parent, {:acted, after_copy(actions)}) end)
-    assert {:ok, _hook} = NIF.register_update_hook(conn, other)
+    assert {:ok, _hook} = NIF.register_update_hook(conn, other, nil)
     rebuilt = Xqlite.enable_strict_table(conn, "t")
     send(other, :returned)
 
@@ -2327,7 +2327,7 @@ defmodule Xqlite.StrictTableTest do
 
   defp after_copy(actions) do
     receive do
-      {:xqlite_update, :insert, _schema, "t_xqlite_strict_rebuild", _rowid} -> actions.()
+      {:xqlite_update, %{action: :insert, table: "t_xqlite_strict_rebuild"}} -> actions.()
       :returned -> actions.()
     end
   end

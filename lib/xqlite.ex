@@ -2796,7 +2796,7 @@ defmodule Xqlite do
   `SQLITE_BUSY` to the caller. The policy is single-slot by design — a
   retry decision cannot compose. To OBSERVE contention (telemetry,
   structured logging, adaptive backoff), register any number of
-  subscribers with `register_busy_observer/2`; the two halves are
+  subscribers with `register_busy_observer/3`; the two halves are
   independent.
 
   ## Options
@@ -2835,7 +2835,7 @@ defmodule Xqlite do
   @doc """
   Removes the busy retry policy from the connection.
 
-  Observers registered with `register_busy_observer/2` keep receiving
+  Observers registered with `register_busy_observer/3` keep receiving
   `{:xqlite_busy, …}` messages; without a policy the connection waits
   up to the busy timeout the slot keeps (see `get_busy_timeout/1`), then
   surfaces `SQLITE_BUSY`. Safe to call when no policy is installed.
@@ -2848,7 +2848,7 @@ defmodule Xqlite do
 
   Every retry of a call waiting for a lock on this connection sends, from that call's process,
 
-      {:xqlite_busy, retries_so_far, elapsed_ms}
+      {:xqlite_busy, %{retries: retries, elapsed_ms: elapsed_ms, tag: tag}}
 
   to `pid`. Any number of observers can be registered — each gets its
   own handle for `unregister_busy_observer/2` — and they fire whether
@@ -2858,10 +2858,17 @@ defmodule Xqlite do
 
   The connection's single busy slot is xqlite's from the open on; observing does not change how
   long a call waits, and a raw `XqliteNIF` call that answers busy without waiting sends nothing.
+
+  ## Options
+
+    * `:tag` — the `:tag` of each message, as in `register_progress_hook/3`.
   """
-  @spec register_busy_observer(conn(), pid()) :: {:ok, non_neg_integer()} | error()
-  def register_busy_observer(conn, pid) when is_pid(pid) do
-    XqliteNIF.register_busy_observer(conn, pid)
+  @spec register_busy_observer(conn(), pid(), keyword()) :: {:ok, non_neg_integer()} | error()
+  def register_busy_observer(conn, pid, opts \\ []) when is_pid(pid) do
+    with :ok <- judge_options(opts, [:tag]),
+         {:ok, tag} <- hook_tag(Keyword.get(opts, :tag)) do
+      XqliteNIF.register_busy_observer(conn, pid, tag)
+    end
   end
 
   @doc """
@@ -2918,8 +2925,8 @@ defmodule Xqlite do
   waits; wrap it to wait the same:
   `Xqlite.retry_busy(conn, fn -> XqliteNIF.execute(conn, sql, []) end)`. `handle`
   is the connection `call` runs on, or a statement or stream of it. Before each
-  sleep `XqliteNIF.busy_delay/4` sends `{:xqlite_busy, retries, elapsed_ms}` to
-  every busy observer, the clock starting at the first busy answer; the sleep
+  sleep `XqliteNIF.busy_delay/4` sends `{:xqlite_busy, %{retries: _, elapsed_ms: _, tag: _}}`
+  to every busy observer, the clock starting at the first busy answer; the sleep
   holds no VM thread and leaves the connection free for other calls.
 
   The answer is the first one that is not such a busy error; the last busy answer,
@@ -3081,11 +3088,10 @@ defmodule Xqlite do
 
   Once per `every_n` runs of SQLite's progress callback, sends
 
-      {:xqlite_progress, count, elapsed_ms}              # tag = nil
-      {:xqlite_progress, tag, count, elapsed_ms}         # tag set
+      {:xqlite_progress, %{callback_count: callback_count, elapsed_ms: elapsed_ms, tag: tag}}
 
-  to `pid`. `count` is the per-subscriber decimated counter; `elapsed_ms`
-  is the wall time since this specific subscriber was registered.
+  to `pid`. `callback_count` is how many callback runs this subscriber had seen before
+  this one; `elapsed_ms` is the wall time since this specific subscriber was registered.
 
   Multiple subscribers can coexist independently — each gets its own
   opaque handle, and unregistering one never affects another.
@@ -3095,8 +3101,8 @@ defmodule Xqlite do
     * `:every_n` (integer from `1` to `4_294_967_295`, default `1000`) — emit every Nth
       progress callback fire. SQLite runs the callback where
       `create_cancel_token/0` says it checks; `every_n` decimates further.
-    * `:tag` (atom, default `nil`) — included in each emitted message
-      as the second tuple element when set. Useful when a single
+    * `:tag` (atom, default `nil`) — the `:tag` of each emitted message.
+      Useful when a single
       listener process subscribes to multiple connections and needs to
       tell them apart without spawning a process per connection.
 
@@ -3125,8 +3131,7 @@ defmodule Xqlite do
     end
   end
 
-  defp hook_tag(nil), do: {:ok, nil}
-  defp hook_tag(tag) when is_atom(tag), do: {:ok, Atom.to_string(tag)}
+  defp hook_tag(tag) when is_atom(tag), do: {:ok, tag}
   defp hook_tag(value), do: invalid_option(:tag, value, :invalid_value)
 
   @doc """
@@ -3412,8 +3417,8 @@ defmodule Xqlite do
   With no transaction open it answers `{:error, :no_transaction}`; a
   statement mid-run does not stop it. A `commit/1` that fails on a deferred
   foreign key or a lock, and a constraint error under the default `ABORT`,
-  roll nothing back, so neither sends `{:xqlite_rollback}` to
-  `XqliteNIF.register_rollback_hook/2` subscribers; a rollback SQLite
+  roll nothing back, so neither sends `{:xqlite_rollback, %{tag: _}}` to
+  `XqliteNIF.register_rollback_hook/3` subscribers; a rollback SQLite
   performs itself (`INSERT OR ROLLBACK`, a cancelled write, a close, an autocommit write
   whose own commit fails as its statement or blob ends) sends it without
   passing through here. The rows a `RETURNING` write hands out describe changes
@@ -3495,7 +3500,7 @@ defmodule Xqlite do
   `[:xqlite, :savepoint, :rollback_to]`.
 
   Note: this does NOT invoke SQLite's `rollback_hook` — that fires only
-  for outer-transaction rollbacks. Use `XqliteNIF.register_rollback_hook/2` for
+  for outer-transaction rollbacks. Use `XqliteNIF.register_rollback_hook/3` for
   outer rollback observability; this telemetry event is what's
   available for partial-rollback observability.
   """

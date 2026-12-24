@@ -386,7 +386,6 @@ defmodule Xqlite.NIF.ErrorInputTest do
       {:get_create_sql, fn -> NIF.get_create_sql(conn, value) end},
       {:txn_state, fn -> NIF.txn_state(conn, value) end},
       {:wal_checkpoint, fn -> NIF.wal_checkpoint(conn, :passive, value) end},
-      {:progress_hook_tag, fn -> NIF.register_progress_hook(conn, self(), 1, value) end},
       {:serialize, fn -> NIF.serialize(conn, value) end},
       {:deserialize, fn -> NIF.deserialize(conn, value, <<>>, false) end},
       {:load_extension_path, fn -> NIF.load_extension(conn, value, nil) end},

@@ -705,7 +705,7 @@ defmodule XqliteNIF do
   Reading `wal_autocheckpoint` reports xqlite's emulated threshold rather
   than issuing the PRAGMA: SQLite only reports a threshold while its own
   internal WAL hook occupies the hook slot, which xqlite's master callback
-  holds (see `register_wal_hook/2`). A raw `PRAGMA wal_autocheckpoint;`
+  holds (see `register_wal_hook/3`). A raw `PRAGMA wal_autocheckpoint;`
   query would always report `0` on an xqlite connection; `busy_timeout` reads
   the timeout the busy slot keeps, for the same reason.
   After a raw `PRAGMA wal_autocheckpoint = N`, this read and `Xqlite.Pragma.get/2` keep answering
@@ -747,7 +747,7 @@ defmodule XqliteNIF do
   the WAL hook slot: the PRAGMA puts SQLite's own autocheckpoint callback, or for 0 or less
   nothing, in place of xqlite's master WAL callback, so this NIF
   re-installs the master and mirrors the new threshold into its emulated
-  autocheckpoint (see `register_wal_hook/2`). Raw-SQL `PRAGMA` statements
+  autocheckpoint (see `register_wal_hook/3`). Raw-SQL `PRAGMA` statements
   get no such repair.
 
   This function checks two things only. A `busy_timeout`, the name in any ASCII case,
@@ -1339,7 +1339,7 @@ defmodule XqliteNIF do
   `RESERVED+`) the policy decides whether to retry or surface
   `SQLITE_BUSY` to the caller. The policy is single-slot by design —
   a retry decision cannot compose. For OBSERVING contention, register
-  any number of subscribers with `register_busy_observer/2`.
+  any number of subscribers with `register_busy_observer/3`.
 
     * `max_retries` — stop after this many retries and let the caller
       see `SQLITE_BUSY`.
@@ -1380,17 +1380,17 @@ defmodule XqliteNIF do
 
   Every retry of a call waiting for a lock on this connection (`busy_delay/4`) sends
 
-      {:xqlite_busy, retries_so_far, elapsed_ms}
+      {:xqlite_busy, %{retries: retries, elapsed_ms: elapsed_ms, tag: tag}}
 
-  to `pid`. Any number of observers can be registered; each returns a
+  to `pid`, `tag` being the atom given here or `nil`. Any number can be registered; each returns a
   handle for `unregister_busy_observer/2`. Observers fire whether or
-  not a retry policy is installed. See `Xqlite.register_busy_observer/2`.
+  not a retry policy is installed. See `Xqlite.register_busy_observer/3`.
 
   Returns `{:ok, handle}`.
   """
-  @spec register_busy_observer(conn :: Xqlite.conn(), pid :: pid()) ::
+  @spec register_busy_observer(conn :: Xqlite.conn(), pid :: pid(), tag :: atom()) ::
           {:ok, non_neg_integer()} | Xqlite.error()
-  def register_busy_observer(_conn, _pid), do: err()
+  def register_busy_observer(_conn, _pid, _tag), do: err()
 
   @doc """
   Unregisters a busy-contention observer by handle.
@@ -1424,8 +1424,8 @@ defmodule XqliteNIF do
 
   `handle` is a connection, or a statement or stream standing for its connection.
   `retries` counts the attempts before this one that answered busy, and `elapsed_ms`
-  the milliseconds since the first of them. Each call sends `{:xqlite_busy, retries,
-  elapsed_ms}` to every busy observer, then answers `{:ok, delay_ms}` from the busy
+  the milliseconds since the first of them. Each call sends `{:xqlite_busy, %{retries: _,
+  elapsed_ms: _, tag: _}}` to every busy observer, then answers `{:ok, delay_ms}` from the busy
   policy, or without one from the busy timeout on SQLite's own schedule, or
   `{:ok, :give_up}` once they are spent. A signalled token answers
   `{:error, :operation_cancelled}` and sends nothing. A `retries` that is no integer
@@ -1892,9 +1892,10 @@ defmodule XqliteNIF do
   SQLite's global log callback (`sqlite3_config(SQLITE_CONFIG_LOG)`) sends
   diagnostic messages for events like auto-index creation, schema changes,
   and warnings that don't surface as errors. Each registered PID receives
-  messages in the form `{:xqlite_log, error_code, message}`. `message` is a
+  messages in the form `{:xqlite_log, %{code: code, message: message, tag: tag}}`.
+  `code` is SQLite's extended result code. `message` is a
   binary holding the bytes SQLite wrote, which need not be UTF-8, a name stored
-  that way included.
+  that way included. `tag` is the atom given here, or `nil`.
 
   This is a **global, per-process** subscription — but multiple PIDs can
   subscribe independently. The first call installs the master callback;
@@ -1904,9 +1905,9 @@ defmodule XqliteNIF do
 
   Returns `{:ok, handle}` on success or `{:error, reason}` on failure.
   """
-  @spec register_log_hook(pid :: pid()) ::
+  @spec register_log_hook(pid :: pid(), tag :: atom()) ::
           {:ok, non_neg_integer()} | Xqlite.error()
-  def register_log_hook(_pid), do: err()
+  def register_log_hook(_pid, _tag), do: err()
 
   @doc """
   Unregisters a log subscriber by handle. Idempotent — unknown handles
@@ -1920,14 +1921,15 @@ defmodule XqliteNIF do
   Registers a PID to receive change notifications for this connection.
   Multi-subscriber.
 
-  Each registered PID receives messages in the form:
-  `{:xqlite_update, action, db_name, table_name, rowid}` where:
-  - `action` is `:insert`, `:update`, or `:delete`
+  Each registered PID receives messages in the form
+  `{:xqlite_update, %{action: _, db_name: _, table: _, rowid: _, tag: _}}` where:
+  - `action` is `:insert`, `:update`, `:delete`, or `:unknown` for any other code of SQLite's
   - `db_name` is the database name (e.g., `"main"`, `"temp"`)
-  - `table_name` is the table that was modified
+  - `table` is the table that was modified
   - `rowid` is the rowid of the affected row
+  - `tag` is the atom given here, or `nil`
 
-  `db_name` and `table_name` are binaries holding the names' bytes as SQLite
+  `db_name` and `table` are binaries holding the names' bytes as SQLite
   stores them, which need not be UTF-8 (a schema another program wrote, a
   database attached under a name built from bytes); such a write is
   delivered like any other.
@@ -1947,9 +1949,9 @@ defmodule XqliteNIF do
 
   Returns `{:ok, handle}` on success or `{:error, reason}` on failure.
   """
-  @spec register_update_hook(conn :: Xqlite.conn(), pid :: pid()) ::
+  @spec register_update_hook(conn :: Xqlite.conn(), pid :: pid(), tag :: atom()) ::
           {:ok, non_neg_integer()} | Xqlite.error()
-  def register_update_hook(_conn, _pid), do: err()
+  def register_update_hook(_conn, _pid, _tag), do: err()
 
   @doc """
   Unregisters an update subscriber by handle. Idempotent — unknown
@@ -1964,11 +1966,12 @@ defmodule XqliteNIF do
 
   After each commit in WAL mode, every registered subscriber receives
 
-      {:xqlite_wal, db_name, pages}
+      {:xqlite_wal, %{db_name: db_name, wal_pages: wal_pages, tag: tag}}
 
   — `db_name` is a binary holding the name's bytes as they are, UTF-8 or
-  not (`"main"`, `"temp"`, or attached database name), `pages` is a
-  non-negative integer (number of frames in the WAL log).
+  not (`"main"`, `"temp"`, or attached database name), `wal_pages` is a
+  non-negative integer (number of frames in the WAL log), `tag` is the
+  atom given here, or `nil`.
 
   Useful for WAL-size monitoring and triggering manual checkpoints when
   the log grows past a threshold. Multiple subscribers register
@@ -1991,9 +1994,9 @@ defmodule XqliteNIF do
 
   Returns `{:ok, handle}` on success or `{:error, reason}` on failure.
   """
-  @spec register_wal_hook(conn :: Xqlite.conn(), pid :: pid()) ::
+  @spec register_wal_hook(conn :: Xqlite.conn(), pid :: pid(), tag :: atom()) ::
           {:ok, non_neg_integer()} | Xqlite.error()
-  def register_wal_hook(_conn, _pid), do: err()
+  def register_wal_hook(_conn, _pid, _tag), do: err()
 
   @doc """
   Unregisters a WAL subscriber by handle. Idempotent.
@@ -2009,13 +2012,14 @@ defmodule XqliteNIF do
   Immediately before each commit (regardless of journal mode), every
   registered subscriber receives
 
-      {:xqlite_commit}
+      {:xqlite_commit, %{tag: tag}}
 
+  `tag` is the atom given here, or `nil`.
   Observation-only — the master callback never vetoes the commit.
   """
-  @spec register_commit_hook(conn :: Xqlite.conn(), pid :: pid()) ::
+  @spec register_commit_hook(conn :: Xqlite.conn(), pid :: pid(), tag :: atom()) ::
           {:ok, non_neg_integer()} | Xqlite.error()
-  def register_commit_hook(_conn, _pid), do: err()
+  def register_commit_hook(_conn, _pid, _tag), do: err()
 
   @doc """
   Unregisters a commit subscriber by handle. Idempotent.
@@ -2032,9 +2036,9 @@ defmodule XqliteNIF do
   (`INSERT OR ROLLBACK`, a cancelled write), every registered subscriber
   receives
 
-      {:xqlite_rollback}
+      {:xqlite_rollback, %{tag: tag}}
 
-  A `commit/1` that fails on a deferred foreign key or a lock, and a constraint
+  `tag` is the atom given here, or `nil`. A `commit/1` that fails on a deferred foreign key or a lock, and a constraint
   error under `ABORT`, roll nothing back and send nothing. In autocommit mode a write
   whose own commit fails as its statement or blob ends is rolled back whole by
   SQLite and sends it too, from whichever call or thread ended it. So does one that writes
@@ -2049,9 +2053,9 @@ defmodule XqliteNIF do
   Note: SQLite does not invoke this callback for `ROLLBACK TO
   SAVEPOINT` operations — only for outer-transaction rollbacks.
   """
-  @spec register_rollback_hook(conn :: Xqlite.conn(), pid :: pid()) ::
+  @spec register_rollback_hook(conn :: Xqlite.conn(), pid :: pid(), tag :: atom()) ::
           {:ok, non_neg_integer()} | Xqlite.error()
-  def register_rollback_hook(_conn, _pid), do: err()
+  def register_rollback_hook(_conn, _pid, _tag), do: err()
 
   @doc """
   Unregisters a rollback subscriber by handle. Idempotent.
@@ -2066,10 +2070,9 @@ defmodule XqliteNIF do
   Once per `every_n` runs of SQLite's progress handler (see
   `Xqlite.create_cancel_token/0` for when SQLite runs it), forwards
 
-      {:xqlite_progress, count, elapsed_ms}              # tag = nil
-      {:xqlite_progress, tag, count, elapsed_ms}         # tag != nil
+      {:xqlite_progress, %{callback_count: callback_count, elapsed_ms: elapsed_ms, tag: tag}}
 
-  to `pid`. `count` is the per-subscriber decimated counter (starts at
+  to `pid`. `callback_count` is this subscriber's own counter (starts at
   0, incremented every callback fire, emit when divisible by `every_n`).
   `elapsed_ms` is the wall time since this subscriber was registered.
 
@@ -2080,10 +2083,8 @@ defmodule XqliteNIF do
   expects.
 
   `every_n` of `0` returns `{:error, {:invalid_option, %{key: :every_n,
-  value: 0, reason: :invalid_value}}}`. `tag` is a string (typically
-  `Atom.to_string(:my_atom)` from the `Xqlite.register_progress_hook/3`
-  wrapper) used to disambiguate messages from multiple subscribers
-  inside the same listener process; pass `nil` to omit the tag.
+  value: 0, reason: :invalid_value}}}`. `tag` is the atom given here, or `nil`;
+  a process that listens to several connections tells them apart by it.
 
   This subscriber-list shares the SQLite progress-handler slot with
   cancellation. Both compose: cancel signals interrupt the query
@@ -2096,7 +2097,7 @@ defmodule XqliteNIF do
           conn :: Xqlite.conn(),
           pid :: pid(),
           every_n :: pos_integer(),
-          tag :: String.t() | nil
+          tag :: atom()
         ) :: {:ok, non_neg_integer()} | Xqlite.error()
   def register_progress_hook(_conn, _pid, _every_n, _tag), do: err()
 
@@ -2343,7 +2344,7 @@ defmodule XqliteNIF do
 
   Changes for a table that the target's `main` database lacks, that has fewer columns
   there, or whose primary key is laid out differently there are skipped under every
-  strategy, and the apply still answers `:ok`; only `register_log_hook/1` subscribers hear
+  strategy, and the apply still answers `:ok`; only `register_log_hook/2` subscribers hear
   of it. The Known limitations guide says more, also on a target table with no primary key.
 
   A changeset that would leave the connection holding a foreign-key violation,

@@ -3,17 +3,17 @@ use crate::authorizer::{ActionKind, AuthorizerState};
 use crate::blob;
 use crate::busy_handler::{self, BusySlotFlags, BusySlotState};
 use crate::cancel::XqliteCancelToken;
-use crate::commit_hook::{self, CommitSubscriber};
+use crate::commit_hook;
 use crate::error::{Retry, XqliteError};
 use crate::explain_analyze::collect_scan_statistics;
-use crate::hook_util::{self, HookList};
+use crate::hook_util::{self, HookList, HookSubscriber};
 use crate::progress_dispatch::{self, ProgressDispatch};
 use crate::release;
-use crate::rollback_hook::{self, RollbackSubscriber};
+use crate::rollback_hook;
 use crate::session::OrphanSession;
 use crate::statement;
 use crate::transaction;
-use crate::update_hook::{self, UpdateSubscriber};
+use crate::update_hook;
 use crate::util::encode_text;
 use crate::wal_hook::{self, WalDispatch};
 use rusqlite::ffi;
@@ -129,9 +129,9 @@ pub(crate) struct XqliteConn {
     // The master callback is re-installed by the `set_pragma` NIF when
     // the `wal_autocheckpoint` PRAGMA steals the slot.
     pub(crate) wal_hook: WalDispatch,
-    pub(crate) update_hook: HookList<UpdateSubscriber>,
-    pub(crate) commit_hook: HookList<CommitSubscriber>,
-    pub(crate) rollback_hook: Arc<HookList<RollbackSubscriber>>,
+    pub(crate) update_hook: HookList<HookSubscriber>,
+    pub(crate) commit_hook: HookList<HookSubscriber>,
+    pub(crate) rollback_hook: Arc<HookList<HookSubscriber>>,
 
     /// Multi-subscriber dispatch on SQLite's single
     /// `sqlite3_progress_handler` slot. Owned directly (no box
@@ -338,7 +338,7 @@ impl Drop for XqliteConn {
 pub(crate) struct CallbackBoxes {
     pub(crate) busy: AtomicPtr<BusySlotState>,
     pub(crate) authorizer: AtomicPtr<AuthorizerState>,
-    pub(crate) rollback_hook: Option<Arc<HookList<RollbackSubscriber>>>,
+    pub(crate) rollback_hook: Option<Arc<HookList<HookSubscriber>>>,
 }
 
 impl Drop for CallbackBoxes {

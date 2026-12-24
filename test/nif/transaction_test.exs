@@ -123,7 +123,7 @@ defmodule Xqlite.NIF.TransactionTest do
       end
 
       test "a commit a deferred key fails leaves the transaction open", %{conn: conn} do
-        {:ok, _} = NIF.register_rollback_hook(conn, self())
+        {:ok, _} = NIF.register_rollback_hook(conn, self(), nil)
         ddl = "CREATE TABLE ch(p REFERENCES tx_test DEFERRABLE INITIALLY DEFERRED)"
         :ok = NIF.execute_batch(conn, ddl <> "; BEGIN; INSERT INTO ch VALUES (7)")
 
@@ -133,7 +133,7 @@ defmodule Xqlite.NIF.TransactionTest do
         {:ok, 1} = NIF.execute(conn, "INSERT INTO tx_test VALUES (7, 'p')", [])
         assert :ok = NIF.commit(conn)
         assert {:ok, %{rows: [[1]]}} = NIF.query(conn, "SELECT count(*) FROM ch", [])
-        refute_receive {:xqlite_rollback}, 100
+        refute_receive {:xqlite_rollback, _}, 100
       end
 
       for kind <- ["UPDATE tx_test SET id = 2 RETURNING 1", :write_blob] do

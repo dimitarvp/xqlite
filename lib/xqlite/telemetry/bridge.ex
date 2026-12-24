@@ -48,7 +48,7 @@ defmodule Xqlite.Telemetry.Bridge do
   ## Busy events
 
   Busy observation is multi-subscriber
-  (`Xqlite.register_busy_observer/2`) and included in the bridge: pass
+  (`Xqlite.register_busy_observer/3`) and included in the bridge: pass
   `hooks: [:busy]` (or the default `:all`) and every contention
   callback re-emits as `[:xqlite, :hook, :busy]`. The retry POLICY
   half (`Xqlite.set_busy_policy/2`) stays single-slot — a retry
@@ -64,7 +64,7 @@ defmodule Xqlite.Telemetry.Bridge do
   defstruct [:pid, :scope, :tag, :hook_handles]
 
   @type scope :: {:conn, reference()} | :log
-  @type hook_kind :: :wal | :commit | :rollback | :update | :progress | :log
+  @type hook_kind :: :wal | :commit | :rollback | :update | :progress | :busy | :log
   @type t :: %__MODULE__{
           pid: pid(),
           scope: scope(),
@@ -121,7 +121,7 @@ defmodule Xqlite.Telemetry.Bridge do
       with :ok <- Xqlite.judge_options(opts, [:tag]),
            tag = Keyword.get(opts, :tag),
            {:ok, pid} <- start_link(:log, tag),
-           {:ok, handle} <- NIF.register_log_hook(pid) do
+           {:ok, handle} <- NIF.register_log_hook(pid, nil) do
         {:ok,
          %__MODULE__{
            pid: pid,
@@ -162,19 +162,20 @@ defmodule Xqlite.Telemetry.Bridge do
       end
     end
 
-    defp register_per_conn_hook(pid, conn, :wal, _opts), do: NIF.register_wal_hook(conn, pid)
+    defp register_per_conn_hook(pid, conn, :wal, _opts),
+      do: NIF.register_wal_hook(conn, pid, nil)
 
     defp register_per_conn_hook(pid, conn, :commit, _opts),
-      do: NIF.register_commit_hook(conn, pid)
+      do: NIF.register_commit_hook(conn, pid, nil)
 
     defp register_per_conn_hook(pid, conn, :rollback, _opts),
-      do: NIF.register_rollback_hook(conn, pid)
+      do: NIF.register_rollback_hook(conn, pid, nil)
 
     defp register_per_conn_hook(pid, conn, :update, _opts),
-      do: NIF.register_update_hook(conn, pid)
+      do: NIF.register_update_hook(conn, pid, nil)
 
     defp register_per_conn_hook(pid, conn, :busy, _opts),
-      do: NIF.register_busy_observer(conn, pid)
+      do: NIF.register_busy_observer(conn, pid, nil)
 
     defp register_per_conn_hook(pid, conn, :progress, opts),
       do: Xqlite.register_progress_hook(conn, pid, opts)
@@ -218,7 +219,7 @@ defmodule Xqlite.Telemetry.Bridge do
 
   defp unregister_hook(:log, :log, handle), do: NIF.unregister_log_hook(handle)
 
-  defp handle_hook_message({:xqlite_wal, db_name, pages}, state) do
+  defp handle_hook_message({:xqlite_wal, %{db_name: db_name, wal_pages: pages}}, state) do
     Xqlite.Telemetry.emit(
       [:xqlite, :hook, :wal],
       %{monotonic_time: Xqlite.Telemetry.monotonic_time(), pages: pages},
@@ -226,7 +227,7 @@ defmodule Xqlite.Telemetry.Bridge do
     )
   end
 
-  defp handle_hook_message({:xqlite_commit}, state) do
+  defp handle_hook_message({:xqlite_commit, %{}}, state) do
     Xqlite.Telemetry.emit(
       [:xqlite, :hook, :commit],
       %{monotonic_time: Xqlite.Telemetry.monotonic_time()},
@@ -234,7 +235,7 @@ defmodule Xqlite.Telemetry.Bridge do
     )
   end
 
-  defp handle_hook_message({:xqlite_rollback}, state) do
+  defp handle_hook_message({:xqlite_rollback, %{}}, state) do
     Xqlite.Telemetry.emit(
       [:xqlite, :hook, :rollback],
       %{monotonic_time: Xqlite.Telemetry.monotonic_time()},
@@ -242,7 +243,10 @@ defmodule Xqlite.Telemetry.Bridge do
     )
   end
 
-  defp handle_hook_message({:xqlite_update, action, db_name, table, rowid}, state) do
+  defp handle_hook_message(
+         {:xqlite_update, %{action: action, db_name: db_name, table: table, rowid: rowid}},
+         state
+       ) do
     Xqlite.Telemetry.emit(
       [:xqlite, :hook, :update],
       %{monotonic_time: Xqlite.Telemetry.monotonic_time()},
@@ -255,19 +259,10 @@ defmodule Xqlite.Telemetry.Bridge do
     )
   end
 
-  defp handle_hook_message({:xqlite_progress, count, elapsed_ms}, state) do
-    Xqlite.Telemetry.emit(
-      [:xqlite, :hook, :progress],
-      %{
-        monotonic_time: Xqlite.Telemetry.monotonic_time(),
-        count: count,
-        elapsed: elapsed_ms * 1_000_000
-      },
-      Map.put(scope_metadata(state), :hook_tag, nil)
-    )
-  end
-
-  defp handle_hook_message({:xqlite_progress, hook_tag, count, elapsed_ms}, state) do
+  defp handle_hook_message(
+         {:xqlite_progress, %{callback_count: count, elapsed_ms: elapsed_ms, tag: hook_tag}},
+         state
+       ) do
     Xqlite.Telemetry.emit(
       [:xqlite, :hook, :progress],
       %{
@@ -279,7 +274,7 @@ defmodule Xqlite.Telemetry.Bridge do
     )
   end
 
-  defp handle_hook_message({:xqlite_busy, retries, elapsed_ms}, state) do
+  defp handle_hook_message({:xqlite_busy, %{retries: retries, elapsed_ms: elapsed_ms}}, state) do
     Xqlite.Telemetry.emit(
       [:xqlite, :hook, :busy],
       %{
@@ -291,7 +286,7 @@ defmodule Xqlite.Telemetry.Bridge do
     )
   end
 
-  defp handle_hook_message({:xqlite_log, code, message}, state) do
+  defp handle_hook_message({:xqlite_log, %{code: code, message: message}}, state) do
     base_code = Bitwise.band(code, 0xFF)
 
     Xqlite.Telemetry.emit(
