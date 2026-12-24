@@ -63,6 +63,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - FTS5 rejects the `secure-delete` option on a table made with
     `contentless_delete=1`. Before, it ignored the option.
 
+- **Statements no longer pay for SQLite's per-instruction statistics.** SQLite
+  collected them for every statement of every connection, which made scans and
+  aggregates two to four times slower. It now collects them only inside
+  `Xqlite.explain_analyze/4` and the raw `XqliteNIF.explain_analyze/3`. Both now return
+  `{:error, :statement_mid_run}` while a statement or stream of the same connection
+  is between two of its rows. They also make SQLite compile the connection's prepared
+  statements again at their next use, so one that no longer fits a limit you lowered
+  after its prepare fails then. `EXPLAIN` sent as SQL no longer lists `Explain`
+  instructions.
+
 - **A close that SQLite declines leaves the connection as it was.** Before, a
   connection that `Xqlite.close/1` could not close stayed open without its update,
   commit and rollback hooks, its progress handler and its authorizer. It now keeps
@@ -187,6 +197,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   once the install has succeeded. SQLite rejects the install only for a
   connection handle it does not accept, and no call is known to have met
   this.
+
+- **`Xqlite.set_authorizer/2` no longer changes a stream that is being read.**
+  Called after a `ROLLBACK` had removed the table a stream was reading, it could
+  make the stream go on and return rows of another table instead of its error.
+  It now returns `{:error, :statement_mid_run}`, and the previous list stays, while
+  a statement or stream of the same connection is between two of its rows.
+  `Xqlite.remove_authorizer/1` does the same when a list is set, and changes
+  nothing when none is. The raw functions in `XqliteNIF` answer the same.
+
+- **`Xqlite.enable_strict_table/2` no longer answers `:ok` for a table it did not
+  make STRICT.** It did so when the stored `CREATE TABLE` text, edited by hand, had
+  a comment or a semicolon behind its last parenthesis. It now rolls the rebuild
+  back and returns `{:error, {:strict_not_applied, %{table: name}}}`.
+
+- **`XqliteNIF.set_busy_timeout/2` returns its error for a negative integer and for
+  2^64 and above, where it raised `ArgumentError`.** The error is
+  `{:error, {:invalid_pragma_value, %{pragma: :busy_timeout, value: ms}}}`, as for
+  every other integer outside 0 to 2_147_483_647. On a closed connection such an
+  integer returns this error too; from 2^31 to 2^64 - 1 it returned
+  `:connection_closed`.
+
+- **`Xqlite.deserialize/4` gives SQLite 20 zeroed bytes behind the image.** SQLite's
+  documentation advises them, since SQLite can read a few bytes past the end of a
+  malformed image. No load is known to have done so.
 
 - **A panic inside the library's own cleanup leaves no connection locked and
   no callback state freed too early.** A panic while a call released the

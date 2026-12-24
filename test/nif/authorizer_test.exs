@@ -135,8 +135,10 @@ defmodule Xqlite.NIF.AuthorizerTest do
     end
 
     test "optimize runs the PRAGMA alone with query_only on", %{conn: conn} do
-      {:ok, _} = NIF.execute(conn, "PRAGMA query_only = 1", [])
+      :ok = NIF.execute_batch(conn, @stat1 <> "PRAGMA query_only = 1")
       assert :ok = Xqlite.optimize(conn)
+      :ok = NIF.execute_batch(conn, "PRAGMA query_only=0; #{@analyzable} PRAGMA query_only=1")
+      assert {:error, {:read_only_database, _, _}} = Xqlite.optimize(conn)
     end
 
     test "optimize takes the write lock only in autocommit and rolls back what it began",
@@ -347,6 +349,14 @@ defmodule Xqlite.NIF.AuthorizerTest do
       assert {:ok, 0} = attach.()
       :ok = Xqlite.set_authorizer(conn, [:detach])
       assert {:error, {:authorization_denied, _, _}} = NIF.execute(conn, "DETACH ?", ["b"])
+    end
+
+    test "a deny of :attach stops a load, which replaces nothing", %{conn: conn} do
+      {:ok, image} = Xqlite.serialize(conn)
+      {:ok, 1} = NIF.execute(conn, "DELETE FROM t", [])
+      :ok = Xqlite.set_authorizer(conn, [:attach])
+      assert {:error, {:authorization_denied, 23, _}} = Xqlite.deserialize(conn, image)
+      assert {:ok, %{rows: []}} = NIF.query(conn, "SELECT * FROM t", [])
     end
   end
 

@@ -30,6 +30,8 @@ defmodule Xqlite.NIF.WalCheckpointTest do
 
         assert {:error, {:invalid_schema_name, ""}} = NIF.wal_checkpoint(conn, :truncate, "")
         assert File.stat!(aux <> "-wal").size > 0
+        {:ok, _} = NIF.query(conn, "PRAGMA wal_checkpoint(TRUNCATE)", [])
+        assert File.stat!(aux <> "-wal").size == 0
       end
 
       test "rejects an unknown mode atom with a structured error", %{conn: conn} do

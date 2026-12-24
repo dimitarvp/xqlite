@@ -162,7 +162,9 @@ authorized too; its doc lists them. A deny of `:transaction` also stops
 `XqliteNIF.changeset_apply/3` outside a transaction on a connection that can
 write, since it opens its own transaction there with `BEGIN IMMEDIATE`; its
 doc says when. A deny of `:attach` also stops `VACUUM`, which attaches a
-temporary database of its own.
+temporary database of its own, and `Xqlite.deserialize/4`: SQLite prepares an
+`ATTACH` inside `sqlite3_deserialize`, and the deny list judges it. The load
+answers `{:error, {:authorization_denied, 23, _}}` and replaces nothing.
 
 Three reads slip past a `:pragma` deny, because none runs a `PRAGMA`
 statement for SQLite to reject:

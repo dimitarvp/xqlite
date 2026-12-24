@@ -1103,7 +1103,8 @@ defmodule XqliteNIF do
   when `PRAGMA schema_version` of `schema` is no longer `schema_version`, or
   when the stored `sqlite_master` text of `table`, its indexes and its
   triggers, the `TEMP` triggers on its name in any ASCII case included when `schema` is not
-  `"temp"`, differs from `stored_texts`, in any order.
+  `"temp"`, differs from `stored_texts`, in any order. Before the `COMMIT` it returns
+  `{:error, {:strict_not_applied, %{table: table}}}` when `table` is not STRICT.
 
   An element of either list that is no binary returns
   `{:error, {:expected_list, %{reason: :bad_element, position: n, value_type: t}}}`,
@@ -1448,7 +1449,8 @@ defmodule XqliteNIF do
   `:function` answers code 1 instead; see `Xqlite.set_authorizer/2`).
   Everything else is allowed. Granularity is the action kind only (table/column
   arguments are ignored) and the only disposition is deny.
-  A deny of `:attach` also stops `VACUUM`, which attaches a temporary database of its own.
+  A deny of `:attach` also stops `VACUUM`, which attaches a temporary database of its own,
+  and `deserialize/4`, for which SQLite prepares an `ATTACH`.
 
   The list is validated in full before anything is installed: an
   unrecognized atom returns `{:error, {:invalid_authorizer_action, atom}}`
@@ -1456,9 +1458,8 @@ defmodule XqliteNIF do
   the previous list. While a statement or stream of this connection is between two of
   its rows, the call answers `{:error, :statement_mid_run}` and the previous list stays.
 
-  xqlite shares that slot: while a busy policy or a busy observer is
-  installed the connection carries one authorizer holding your list plus
-  two rules of xqlite's own. See `Xqlite.set_authorizer/2`.
+  xqlite shares that slot: from the open on, every connection carries one authorizer
+  holding your list plus two rules of xqlite's own. See `Xqlite.set_authorizer/2`.
 
   Returns `:ok`.
   """
@@ -1666,7 +1667,9 @@ defmodule XqliteNIF do
   structured errors (`:no_statement` / `:multiple_statements`), and a
   syntax error is `{:sql_input_error, %{sql: _, offset: _, code: _, message:
   _}}` carrying the byte offset SQLite reports — no silent partial
-  compilation. Text after the first statement counts as a second statement
+  compilation. SQL that ends before its statement does, for which SQLite gives no
+  offset, is `{:sqlite_failure, 1, 1, "incomplete input"}`.
+  Text after the first statement counts as a second statement
   when it holds anything but whitespace, comments and semicolons, and is
   never compiled, so a trailing comment, extra semicolons and
   whitespace are accepted; `query/3`, `execute/3`, `stream_open/3` and
@@ -2030,7 +2033,10 @@ defmodule XqliteNIF do
   A `commit/1` that fails on a deferred foreign key or a lock, and a constraint
   error under `ABORT`, roll nothing back and send nothing. In autocommit mode a write
   whose own commit fails as its statement or blob ends is rolled back whole by
-  SQLite and sends it too, from whichever call or thread ended it.
+  SQLite and sends it too, from whichever call or thread ended it. So does one that writes
+  two databases, or `begin/2` with `:immediate` over them, when it finds the second locked:
+  SQLite rolls back the write it began on the first, with nothing written yet, and a call
+  that waits sends one message for each attempt.
 
   A connection that closes inside an open transaction sends it too, by `close/1` or once
   it is dropped without `close/1`. Only one whose lock a panic in a NIF call broke, so that
@@ -2132,7 +2138,9 @@ defmodule XqliteNIF do
   new database entirely in memory, and statements and streams prepared before
   the load run against it; a statement or stream still running on any schema
   of the connection, or a blob open on one, makes the load answer
-  `{:error, :statement_mid_run}` and replace nothing.
+  `{:error, :statement_mid_run}` and replace nothing. While `set_authorizer/2` denies `:attach`,
+  a load that passes these checks answers `{:error, {:authorization_denied, 23, _}}`, for the
+  `ATTACH` SQLite prepares inside `sqlite3_deserialize`, and replaces nothing.
 
   When `read_only` is `true`, write operations on the schema fail with
   `{:error, {:read_only_database, _, _}}`. When `false` it is writable and

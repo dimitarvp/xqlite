@@ -244,6 +244,20 @@ defmodule Xqlite.NIF.RollbackHookTest do
         assert :ok = NIF.stmt_finalize(stmt)
       end
 
+      test "each attempt to write two databases, the second locked, tells once", %{conn: conn} do
+        {path, other} = file_with_a_table()
+        {:ok, _} = Xqlite.execute(conn, "ATTACH DATABASE ?1 AS file", [path])
+        {:ok, _} = NIF.register_rollback_hook(conn, self())
+        :ok = Xqlite.put_busy_timeout(conn, 50)
+        :ok = NIF.begin(other, :immediate)
+
+        for call <- [&Xqlite.execute(&1, "ANALYZE"), &Xqlite.begin(&1, :immediate)] do
+          assert {:error, {:database_busy, %{retries: retries}}} = call.(conn)
+          for _ <- 0..retries, do: assert_receive({:xqlite_rollback}, 5_000)
+          refute_receive {:xqlite_rollback}, 100
+        end
+      end
+
       test "close inside an open transaction tells each subscriber once", %{conn: conn} do
         {path, other} = file_with_a_table()
         begin_write(conn, path, self())

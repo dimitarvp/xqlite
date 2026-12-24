@@ -295,6 +295,15 @@ defmodule Xqlite.BusyWaitTest do
     assert {:ok, _conn} = Xqlite.open(path, journal_mode: :wal)
   end
 
+  test "the default open/2 waits for a reader of a rollback-journal file", %{path: path} do
+    {_idle, reader} = pair(path, :delete)
+    :ok = Xqlite.execute_batch(reader, "BEGIN; SELECT count(*) FROM t")
+    assert {:ok, _conn} = Xqlite.open(path, journal_mode: :delete, busy_timeout: 0)
+    assert {:error, {:database_busy, %{retry: :call}}} = Xqlite.open(path, busy_timeout: 0)
+    later(100, fn -> Xqlite.commit(reader) end)
+    assert {:ok, _conn} = Xqlite.open(path)
+  end
+
   test "backup/3 waits for a destination another connection holds", %{path: path} do
     {a, _b} = pair(path, :wal)
     dest = tmp_db_path("busy_wait_dest")

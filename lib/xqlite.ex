@@ -494,6 +494,12 @@ defmodule Xqlite do
   %{path: path}}}` (`open_temporary/0` and `open_in_memory/1` open those), and
   a `file:` URI is handed to SQLite as written.
 
+  The default `journal_mode: :wal` switches a file in a rollback-journal mode to WAL,
+  which SQLite does only while no other connection reads or writes the file. The open
+  waits for that as `:busy_timeout` says, 5 seconds by default, then answers
+  `{:error, {:database_busy, %{retry: :call}}}`, the file still in its old mode. Opened in
+  the mode it has, as with `journal_mode: :delete`, the file needs no such wait.
+
   ## Options
 
   #{NimbleOptions.docs(@open_opts_schema)}
@@ -524,7 +530,9 @@ defmodule Xqlite do
   @doc """
   Opens an in-memory database with opinionated defaults and validated options.
 
-  Accepts the same options as `open/2`.
+  Accepts the same options as `open/2`. SQLite keeps an in-memory database in `memory`
+  journal mode, or `off` when asked: any other `:journal_mode`, the default `:wal`
+  included, changes nothing and the call still answers `{:ok, conn}`.
   """
   @spec open_in_memory(keyword()) :: {:ok, conn()} | error()
   def open_in_memory(opts \\ []) do
@@ -2053,7 +2061,8 @@ defmodule Xqlite do
   semicolons and whitespace are accepted. A syntax error returns
   `{:error, {:sql_input_error, %{sql: _, offset: _, code: _, message: _}}}`,
   carrying the byte offset SQLite reports — the same shape `query/3`
-  returns for the same SQL.
+  returns for the same SQL. SQL that ends before its statement does, such as `SELECT 1 +`,
+  returns `{:error, {:sqlite_failure, 1, 1, "incomplete input"}}`: SQLite gives no offset.
 
   A result column name that is not UTF-8 answers
   `{:error, {:column_name_not_utf8, %{column: index, name: bytes}}}` and
@@ -2461,6 +2470,9 @@ defmodule Xqlite do
   `schema` identifies which attached database to replace (default `"main"`).
   SQLite cannot load an image into `"temp"`: that name, in any ASCII case,
   returns `{:error, {:invalid_schema_name, schema}}` before the image is judged.
+  While `set_authorizer/2` denies `:attach`, a load that passes these checks answers
+  `{:error, {:authorization_denied, 23, _}}` and replaces nothing: SQLite prepares an
+  `ATTACH` inside `sqlite3_deserialize`, and your deny list judges it.
   The `:read_only` option (default `false`) marks the deserialized image as read-only.
   Options given in `schema`'s place load the image into `"main"`.
   """
@@ -2712,8 +2724,8 @@ defmodule Xqlite do
   def wal_checkpoint(_conn, _mode, schema), do: {:error, {:invalid_schema_name, schema}}
 
   @doc """
-  Runs `PRAGMA optimize`, which lets SQLite analyze the tables whose statistics
-  the planner would use, answering `:ok`; `query/4` runs it with a mask. A
+  Runs `PRAGMA optimize`, which lets SQLite analyze the tables whose statistics the planner
+  would use, in attached databases too, answering `:ok`; `query/4` runs it with a mask. A
   `:pragma` deny answers `{:error, {:authorization_denied, code, message}}`.
   So does a deny of `:transaction` where the call takes the write lock (below) and, when SQLite
   finds a table to analyze, of an action its `ANALYZE` needs: `:analyze`, `:read`, `:select`;
@@ -2731,7 +2743,9 @@ defmodule Xqlite do
   `{:error, {:read_only_database, _, _}}` when SQLite refuses the write and
   `{:error, :statement_mid_run}` beside a running statement. Inside a transaction you opened,
   and on a read-only connection or one with `query_only` on, it runs the PRAGMA alone; open
-  the transaction with `begin(conn, :immediate)` to take the lock first.
+  the transaction with `begin(conn, :immediate)` to take the lock first. On a connection that
+  cannot write, the PRAGMA answers `{:error, {:read_only_database, _, _}}` while SQLite finds
+  a table to analyze, and `:ok` once none is left.
   """
   @spec optimize(conn()) :: :ok | error()
   def optimize(conn), do: retry_busy(conn, fn -> XqliteNIF.optimize(conn) end)
@@ -2986,7 +3000,8 @@ defmodule Xqlite do
   `{:error, {:authorization_denied, _, _}}`. Deny it only when you intend to lock
   those paths out as well.
   `optimize/1` is stopped by more kinds than `:pragma`, since its `ANALYZE` is authorized too (its
-  doc lists them); an `:attach` deny also stops `VACUUM`, which attaches a temporary database.
+  doc lists them); an `:attach` deny also stops `VACUUM`, which attaches a temporary database,
+  and `deserialize/4`, for which SQLite prepares an `ATTACH`.
 
   Three reads slip past that deny, because none runs a `PRAGMA` statement for
   SQLite to deny: `Xqlite.Pragma.get(conn, :busy_timeout)`, answering the timeout the slot keeps,

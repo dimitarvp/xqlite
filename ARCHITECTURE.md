@@ -525,7 +525,11 @@ pins to `test/`.
 - **SQLite compile flags.** `native/xqlitenif/.cargo/config.toml` sets
   one flag in `LIBSQLITE3_FLAGS`, `-DSQLITE_ENABLE_STMT_SCANSTATUS=1`,
   without which `sqlite3_stmt_scanstatus_v2` returns `SQLITE_MISUSE` and
-  `Xqlite.explain_analyze/3` has nothing to report.
+  `Xqlite.explain_analyze/3` has nothing to report. Such a build starts
+  every connection with the collection on;
+  `explain_analyze.rs:collect_scan_statistics` switches it off wherever
+  the crate makes a `Connection`, and on only for the length of an
+  `explain_analyze` call.
   `SQLITE_ENABLE_MEMORY_MANAGEMENT` is left out: with it, the page caches
   of all connections in a process form one group behind one lock; without
   it, SQLite frees no cached page at a heap limit

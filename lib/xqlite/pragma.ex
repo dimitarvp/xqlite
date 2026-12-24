@@ -735,8 +735,11 @@ defmodule Xqlite.Pragma do
 
   The last argument is a list of options, and so is the third when it is a
   keyword list — the two are merged and judged together:
-  - `:db_name` - a string, an atom, or `nil` for the database the connection
-    opened with. The values `"main"` and `"temp"` are treated specially, as in
+  - `:db_name` - a string, an atom, or `nil`, which names no database: main is then
+    read (for `:locking_mode` the connection's default), except that `:integrity_check`
+    and `:quick_check` check every attached database, and the name of a table or an
+    index is looked for in temp, main and the attached ones, in that order.
+    The values `"main"` and `"temp"` are treated specially, as in
     instruct sqlite to use the main (originally opened) database or a temporary DB
     respectively. Any other value refers to a name of an ATTACH-ed database. A name
     SQLite's own lookup does not know answers `{:error, {:no_such_schema, db_name}}`
@@ -771,6 +774,8 @@ defmodule Xqlite.Pragma do
   rather than read are no names here either: `Xqlite.optimize/1`,
   `Xqlite.shrink_memory/1` and `Xqlite.wal_checkpoint/3` run three of them,
   and `Xqlite.query/4` runs `incremental_vacuum` and `optimize` with a mask.
+  `PRAGMA optimize` and `PRAGMA wal_checkpoint` sent without a schema act on every
+  attached database; `Xqlite.wal_checkpoint/3` acts on the one it is given, `"main"` by default.
 
   The name is resolved first, then the argument position. An extra argument
   is a scalar — a string, an atom other than `nil`, or an integer; a list
@@ -877,8 +882,6 @@ defmodule Xqlite.Pragma do
   defp not_utf8?(value) when is_binary(value), do: not String.valid?(value)
   defp not_utf8?(_value), do: false
 
-  # `:db_name` is the one key, and it names a database: a string, or an atom
-  # quoted the same way, `nil` meaning the one the connection opened with.
   defp unreadable_option?({:db_name, value}), do: not (is_binary(value) or is_atom(value))
   defp unreadable_option?(_pair), do: true
 
@@ -1050,6 +1053,10 @@ defmodule Xqlite.Pragma do
   same way whatever the `:db_name`, and inside a transaction answers
   `{:error, :transaction_in_progress}`.
 
+  `:fullfsync`, `:checkpoint_fullfsync` and `:cache_spill` switched on or off inside a
+  transaction read back as written but are not in force: SQLite hands them to its pager
+  in autocommit alone. One of the three written outside a transaction puts all in force.
+
   A write answers `:ok`, or `{:error, {:pragma_not_applied, %{pragma: name,
   asked: value, in_force: in_force}}}` when SQLite's answer row names another
   value: `journal_mode: :wal` in memory answers `in_force: :memory`. `in_force`
@@ -1067,7 +1074,10 @@ defmodule Xqlite.Pragma do
 
     * `:db_name` (a string, an atom, or `nil`) - Target a specific attached
       database schema. `"main"` and `"temp"` are built-in; other values refer
-      to ATTACH-ed databases. It is the only key this function reads: options
+      to ATTACH-ed databases. Without one, a write of `journal_mode`, `locking_mode`,
+      `mmap_size` or `secure_delete` goes to main and every attached database, and the
+      answer tells of main alone; any other write of one database's setting goes to
+      main. It is the only key this function reads: options
       that are no keyword list, another key, and a `:db_name` that is neither
       a string nor an atom are rejected with
       `{:error, {:invalid_pragma_argument, %{pragma: name, value: value,

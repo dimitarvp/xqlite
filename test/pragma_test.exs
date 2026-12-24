@@ -240,6 +240,23 @@ defmodule XqlitePragmaTest do
       refute main_cache == {:pages, 3000}
     end
 
+    test "without a :db_name SQLite acts on every attached database", %{db: db} do
+      {:ok, _} = NIF.execute(db, "ATTACH ? AS aux", [tmp_db_path("pragma_aux")])
+      :ok = NIF.execute_batch(db, "CREATE TABLE aux.t (x UNIQUE CHECK (x > 0))")
+      write_bad_rows(db, 1)
+      :ok = Xqlite.optimize(db)
+      assert {:ok, [_ | _]} = P.get(db, :table_info, "sqlite_stat1")
+
+      for check <- [:integrity_check, :quick_check],
+          do: refute(P.get(db, check) == P.get(db, check, db_name: "main"))
+
+      names = [:journal_mode, :mmap_size, :secure_delete, :locking_mode]
+      aux = fn -> for name <- names, do: P.get(db, name, db_name: "aux") end
+      assert [ok: :delete, ok: 0, ok: false, ok: :normal] = aux.()
+      for {n, v} <- Enum.zip(names, [:off, 4096, true, :exclusive]), do: P.put(db, n, v)
+      assert [ok: :off, ok: 4096, ok: true, ok: :exclusive] = aux.()
+    end
+
     test "the two PRAGMAs this library answers itself reject a db_name", %{db: db} do
       for name <- [:busy_timeout, :wal_autocheckpoint] do
         rejected =
@@ -1104,6 +1121,21 @@ defmodule XqlitePragmaTest do
                  %{pragma: :hard_heap_limit, asked: ^asked, in_force: ^gigabyte}}} =
                  P.put(conn, :hard_heap_limit, asked)
       end
+    end
+
+    test "cache_spill switched off inside a transaction waits for a write outside one" do
+      {:ok, db} = Xqlite.open(tmp_db_path("pragma_spill"), cache_size: {:pages, 10})
+      :ok = Xqlite.execute_batch(db, "CREATE TABLE t (x); BEGIN")
+      assert {:ok, {:ok, :off}} = {P.put(db, :cache_spill, :off), P.get(db, :cache_spill)}
+
+      [inside, after_commit, written_outside] =
+        for sql <- ["", "COMMIT;", "PRAGMA fullfsync = 0;"] do
+          :ok = Xqlite.execute_batch(db, sql <> "INSERT INTO t VALUES (zeroblob(1000000))")
+          {:ok, %{cache_spill: pages}} = Xqlite.connection_stats(db)
+          pages
+        end
+
+      assert 0 < inside and inside < after_commit and after_commit == written_outside
     end
 
     test "a pragma the spec marks read-only is refused", %{conn: conn} do

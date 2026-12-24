@@ -289,6 +289,8 @@ defmodule Xqlite.NIF.StatementTest do
     test "prepare reports a syntax error with the offending SQL and byte offset", %{conn: conn} do
       assert {:error, {:sql_input_error, %{code: 1, sql: "SELCT 1", offset: 0}}} =
                Xqlite.prepare(conn, "SELCT 1")
+
+      assert {:error, {:sqlite_failure, 1, 1, _}} = Xqlite.prepare(conn, "SELECT 1 +")
     end
 
     test "prepare and query/3 classify rejected SQL identically", %{conn: conn} do

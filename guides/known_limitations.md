@@ -112,6 +112,24 @@ with `Xqlite.set_authorizer/2`: SQLite asks the authorizer before it
 applies a PRAGMA, so the setting stays as it was and the statement still
 answers its syntax error.
 
+## Three PRAGMAs switched inside a transaction are not in force
+
+**What happens.** `fullfsync`, `checkpoint_fullfsync` and `cache_spill`
+switched on or off inside a transaction read back as written, but SQLite
+goes on syncing and spilling as before, after the transaction too. With
+`cache_spill` switched off that way, a large write still puts pages on disk
+before its commit.
+
+**Why.** It is SQLite's own rule. The write sets a flag of the connection,
+which is what a read answers. SQLite hands the flags to its pager, which
+acts on them, in `setAllPagerFlags` (`sqlite3.c`), and that function does
+nothing while a transaction is open. The end of the transaction does not
+call it. The next write outside a transaction does, of one of the three, of
+`synchronous` or of another on/off PRAGMA such as `foreign_keys`.
+
+**What to do.** Write the three outside a transaction. If you wrote one
+inside, write it again once the transaction has ended.
+
 ## Backup and restore
 
 - On a shared cache, `Xqlite.restore/3` answers a lock another connection
