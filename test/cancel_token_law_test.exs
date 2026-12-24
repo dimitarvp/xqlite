@@ -35,13 +35,13 @@ defmodule Xqlite.CancelTokenLawTest do
   @select "SELECT 1"
   @insert "INSERT INTO cancel_law_rows(x) VALUES (1)"
 
-  # The doors that take a token or a list of them from Elixir, and the raw
+  # The functions that take a token or a list of them from Elixir, and the raw
   # NIFs that take a list and nothing else. `XqliteNIF.cancel_operation/1` is
   # in neither: it decodes its one argument through rustler and raises for
   # every term that is not a live token, the documented kind for a raw NIF.
-  @elixir_doors [:query, :execute, :execute_batch, :multi_step, :backup, :stream]
+  @elixir_functions [:query, :execute, :execute_batch, :multi_step, :backup, :stream]
 
-  @raw_doors [
+  @raw_functions [
     :nif_query,
     :nif_execute,
     :nif_execute_batch,
@@ -66,7 +66,7 @@ defmodule Xqlite.CancelTokenLawTest do
         dest: TestUtil.tmp_db_path("cancel_law_dest")
       }
 
-      {:ok, doors: context, stmt: stmt}
+      {:ok, targets: context, stmt: stmt}
     end
 
     test "the anchor: a stream refuses a reference that is not a token", %{conn: conn} do
@@ -94,7 +94,7 @@ defmodule Xqlite.CancelTokenLawTest do
                Xqlite.query(conn, @select, [], cancel_tokens: improper)
     end
 
-    test "the anchor: a raw door names the position too", %{conn: conn} do
+    test "the anchor: a raw function names the position too", %{conn: conn} do
       tokens = [new_token(), 7]
 
       assert {:error,
@@ -103,11 +103,11 @@ defmodule Xqlite.CancelTokenLawTest do
                NIF.query_cancellable(conn, @select, [], tokens)
     end
 
-    # A raw door takes a list of tokens and nothing else, so a term that is no
-    # list is refused as the token list it was meant to be — and the reason
-    # differs from the Elixir door's on purpose, which reads a bare term as one
-    # token and so blames element one.
-    test "the anchor: a raw door names a token argument that is no list", %{conn: conn} do
+    # A raw function takes a list of tokens and nothing else, so a term that is
+    # no list is refused as the token list it was meant to be — and the reason
+    # differs from the Elixir function's on purpose, which reads a bare term as
+    # one token and so blames element one.
+    test "the anchor: a raw function names a token argument that is no list", %{conn: conn} do
       assert {:error, {:invalid_cancel_tokens, %{reason: :not_a_list, value_type: :atom}}} =
                NIF.execute_batch_cancellable(conn, @insert, :bogus)
 
@@ -160,7 +160,11 @@ defmodule Xqlite.CancelTokenLawTest do
       detach(handler)
     end
 
-    test "the anchor: nil means no token, as [] does", %{conn: conn, doors: doors, stmt: stmt} do
+    test "the anchor: nil means no token, as [] does", %{
+      conn: conn,
+      targets: targets,
+      stmt: stmt
+    } do
       handler = attach_capture([[:xqlite, :query, :start], [:xqlite, :query, :stop]])
       assert {:ok, %{rows: [[1]]}} = Xqlite.query(conn, @select, [], cancel_tokens: nil)
       assert {%{cancellable?: false}, _stop_md} = assert_span([:xqlite, :query])
@@ -169,15 +173,15 @@ defmodule Xqlite.CancelTokenLawTest do
       assert {:ok, %{changes: 1}} = Xqlite.execute(conn, @insert, [], cancel_tokens: nil)
       assert :ok = Xqlite.execute_batch(conn, @insert, cancel_tokens: nil)
       assert [%{"1" => 1}] = Enum.to_list(Xqlite.stream(conn, @select, [], cancel_tokens: nil))
-      assert :ok = Xqlite.backup_with_progress(conn, doors.dest, self(), cancel_tokens: nil)
+      assert :ok = Xqlite.backup_with_progress(conn, targets.dest, self(), cancel_tokens: nil)
       assert {:ok, %{rows: [[1]]}} = Xqlite.multi_step(stmt, 1, cancel_tokens: nil)
       assert :ok = Xqlite.finalize(stmt)
     end
 
-    property "every door names the position and kind of the element that is no token",
-             %{doors: doors} do
+    property "every function names the position and kind of the element that is no token",
+             %{targets: targets} do
       check all(
-              door <- StreamData.member_of(@elixir_doors ++ @raw_doors),
+              function <- StreamData.member_of(@elixir_functions ++ @raw_functions),
               alien <- alien_term(),
               good <- StreamData.integer(0..3),
               position <- StreamData.integer(1..(good + 1)),
@@ -186,34 +190,34 @@ defmodule Xqlite.CancelTokenLawTest do
         value = spoiled(good, alien, position)
         type = type_of(alien)
 
-        assert {^door,
+        assert {^function,
                 {:error,
                  {:invalid_cancel_tokens,
                   %{reason: :bad_element, position: ^position, value_type: ^type}}}} =
-                 {door, answer(door, doors, value)}
+                 {function, answer(function, targets, value)}
       end
     end
 
     property "a single term that is no token is the element at position one",
-             %{doors: doors} do
+             %{targets: targets} do
       check all(
-              door <- StreamData.member_of(@elixir_doors),
+              function <- StreamData.member_of(@elixir_functions),
               alien <- StreamData.filter(alien_term(), &(&1 != nil)),
               max_runs: 2000
             ) do
         type = type_of(alien)
 
-        assert {^door,
+        assert {^function,
                 {:error,
                  {:invalid_cancel_tokens,
                   %{reason: :bad_element, position: 1, value_type: ^type}}}} =
-                 {door, answer(door, doors, alien)}
+                 {function, answer(function, targets, alien)}
       end
     end
 
-    property "a token list with a broken tail is refused as such", %{doors: doors} do
+    property "a token list with a broken tail is refused as such", %{targets: targets} do
       check all(
-              door <- StreamData.member_of(@elixir_doors),
+              function <- StreamData.member_of(@elixir_functions),
               tail <- alien_term(),
               good <- StreamData.integer(1..3),
               max_runs: 2000
@@ -221,20 +225,20 @@ defmodule Xqlite.CancelTokenLawTest do
         value = improper(good, tail)
         type = type_of(tail)
 
-        assert {^door,
+        assert {^function,
                 {:error,
                  {:invalid_cancel_tokens, %{reason: :improper_tail, value_type: ^type}}}} =
-                 {door, answer(door, doors, value)}
+                 {function, answer(function, targets, value)}
       end
     end
 
-    # A raw door takes a list and nothing else, so a broken tail there is a
+    # A raw function takes a list and nothing else, so a broken tail there is a
     # refusal about the list itself, by the walk-by-hand rule — and the list it
     # was reading is the token list, which the refusal names.
-    property "a raw door refuses a broken tail as a token list it cannot read",
-             %{doors: doors} do
+    property "a raw function refuses a broken tail as a token list it cannot read",
+             %{targets: targets} do
       check all(
-              door <- StreamData.member_of(@raw_doors),
+              function <- StreamData.member_of(@raw_functions),
               tail <- alien_term(),
               good <- StreamData.integer(1..3),
               max_runs: 2000
@@ -242,24 +246,26 @@ defmodule Xqlite.CancelTokenLawTest do
         value = improper(good, tail)
         type = type_of(tail)
 
-        assert {^door,
+        assert {^function,
                 {:error,
                  {:invalid_cancel_tokens, %{reason: :improper_tail, value_type: ^type}}}} =
-                 {door, answer(door, doors, value)}
+                 {function, answer(function, targets, value)}
       end
     end
 
-    property "a raw door refuses a token argument that is no list as such", %{doors: doors} do
+    property "a raw function refuses a token argument that is no list as such", %{
+      targets: targets
+    } do
       check all(
-              door <- StreamData.member_of(@raw_doors),
+              function <- StreamData.member_of(@raw_functions),
               alien <- alien_term(),
               max_runs: 2000
             ) do
         type = type_of(alien)
 
-        assert {^door,
+        assert {^function,
                 {:error, {:invalid_cancel_tokens, %{reason: :not_a_list, value_type: ^type}}}} =
-                 {door, answer(door, doors, alien)}
+                 {function, answer(function, targets, alien)}
       end
     end
 
@@ -268,8 +274,8 @@ defmodule Xqlite.CancelTokenLawTest do
       check all(shape <- shape(), count <- StreamData.integer(0..3), max_runs: 2000) do
         value = token_value(shape, count)
 
-        for {door, taken} <- taking_doors(conn, stmt, value) do
-          refute match?({:error, {:invalid_cancel_tokens, _}}, taken), "refused by #{door}"
+        for {function, taken} <- answers_by_function(conn, stmt, value) do
+          refute match?({:error, {:invalid_cancel_tokens, _}}, taken), "refused by #{function}"
         end
       end
     end
@@ -328,7 +334,7 @@ defmodule Xqlite.CancelTokenLawTest do
   defp answer(:nif_backup, %{conn: conn, dest: dest}, value),
     do: NIF.backup_with_progress(conn, "main", dest, self(), 1, value)
 
-  defp taking_doors(conn, stmt, value) do
+  defp answers_by_function(conn, stmt, value) do
     [
       {:query, Xqlite.query(conn, @select, [], cancel_tokens: value)},
       {:execute, Xqlite.execute(conn, @insert, [], cancel_tokens: value)},
@@ -371,8 +377,8 @@ defmodule Xqlite.CancelTokenLawTest do
 
   defp shape, do: StreamData.member_of([:bare, :list, :none])
 
-  # The same names the NIF gives a term's kind, so both sides of every door
-  # can be read against one table.
+  # The same names the NIF gives a term's kind, so the refusals of the Elixir
+  # functions and of the raw ones can be read against one table.
   defp type_of(term) when is_atom(term), do: :atom
   defp type_of(term) when is_bitstring(term), do: :binary
   defp type_of(term) when is_float(term), do: :float

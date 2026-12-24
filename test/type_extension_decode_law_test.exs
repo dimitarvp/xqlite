@@ -19,7 +19,7 @@ defmodule Xqlite.TypeExtensionDecodeLawTest do
 
   @moduletag timeout: 300_000
 
-  @doors [:query, :stream, :decode_rows]
+  @functions [:query, :stream, :decode_rows]
   @seed "CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('a'), ('b'), ('refuse:c'), ('d');"
   @four_rows "SELECT v FROM t ORDER BY rowid"
 
@@ -47,14 +47,18 @@ defmodule Xqlite.TypeExtensionDecodeLawTest do
       assert refusal(1, "refuse:b") == read(:query, conn, "SELECT 1, 'refuse:b', 3", [])
     end
 
-    property "every door answers the refusal with the value's place in its row", %{conn: conn} do
+    property "every function answers the refusal with the value's place in its row", %{
+      conn: conn
+    } do
       check all(
               {values, column} <- row_with_refused_value(),
-              door <- member_of(@doors),
+              function <- member_of(@functions),
               max_runs: 2000
             ) do
         assert {:ok, value} = Enum.fetch(values, column)
-        assert refusal(column, value) == read(door, conn, select_sql(length(values)), values)
+
+        assert refusal(column, value) ==
+                 read(function, conn, select_sql(length(values)), values)
       end
     end
 

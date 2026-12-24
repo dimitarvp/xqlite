@@ -956,9 +956,9 @@ fn stmt_step<'a>(env: Env<'a>, stmt_handle: ResourceArc<XqliteStatement>) -> Ter
         stmt_handle.require_parameters_set()?;
 
         // An earlier batch read a row it could not decode after it had handed
-        // back the rows it already had. Every door that reads a row answers
-        // that error first and empties the slot; the statement itself carries
-        // on at the row after the one SQLite stepped past.
+        // back the rows it already had. Every function that reads a row
+        // answers that error first and empties the slot; the statement itself
+        // carries on at the row after the one SQLite stepped past.
         match stmt_handle.take_pending_error() {
             Some(pending) => Err(pending),
             // SAFETY: with_live_stmt holds the connection mutex and proved
@@ -1280,9 +1280,9 @@ fn stream_fetch_impl<'a>(
         }
     };
 
-    // `provided` is the caller's own term, whatever it was: this door takes it
-    // and judges it, where the statement door's `i64` argument makes rustler
-    // refuse a wrong type before the function runs.
+    // `provided` is the caller's own term, whatever it was: this function takes
+    // it and judges it, where the statement function's `i64` argument makes
+    // rustler refuse a wrong type before the function runs.
     let batch_size_i64: i64 = match batch_size_term.decode::<i64>() {
         Ok(val) if val >= 1 => val,
         Ok(_) | Err(_) => return create_and_encode_error(env, batch_size_term),

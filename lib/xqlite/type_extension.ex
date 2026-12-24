@@ -96,9 +96,10 @@ defmodule Xqlite.TypeExtension do
   @callback decode(value :: Xqlite.sqlite_value()) :: {:ok, term()} | :skip | {:error, term()}
 
   @doc false
-  # Every door that takes `:type_extensions`, and both chain functions below,
-  # judge the list here: counting an improper list with `length/1` raised, and
-  # a term that is no list at all reached the encode chain and raised there.
+  # Every function that takes `:type_extensions`, and both chain functions
+  # below, judge the list here: counting an improper list with `length/1`
+  # raised, and a term that is no list at all reached the encode chain and
+  # raised there.
   @spec validate_extensions(term()) :: {:ok, [module()]} | {:error, Xqlite.error_reason()}
   def validate_extensions(nil), do: {:ok, []}
 
@@ -213,7 +214,7 @@ defmodule Xqlite.TypeExtension do
 
   # With no extension to run, the list is walked for its shape alone and
   # handed back as it came: the same refusals, and no list rebuilt for
-  # nothing. The unchecked twin below keeps its short circuit, so a door with
+  # nothing. The unchecked twin below keeps its short circuit, so a call with
   # no extensions still walks its list once, in the NIF.
   defp judge_params(nil), do: {:ok, nil}
 
@@ -236,9 +237,9 @@ defmodule Xqlite.TypeExtension do
     do: {:error, {:expected_keyword_list, improper_tail(tail)}}
 
   @doc false
-  # For a caller that walked the list already — every door does, before its
-  # telemetry metadata — so the list is walked once per call, not once per
-  # function that touches it.
+  # For a caller that walked the list already — every `Xqlite` function does,
+  # before its telemetry metadata — so the list is walked once per call, not
+  # once per function that touches it.
   @spec encode_params_checked(params :: term(), extensions :: [module()]) ::
           {:ok, term()} | {:error, Xqlite.error_reason()}
   def encode_params_checked(params, []), do: {:ok, params}

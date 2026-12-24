@@ -610,14 +610,14 @@ defmodule Xqlite.TypeExtensionTest do
     test "a positional list whose tail is not one is refused either way", %{conn: conn} do
       expected = {:error, {:expected_list, %{reason: :improper_tail, value_type: :atom}}}
 
-      assert_same_on_every_door(conn, "SELECT ?1", [1 | :tail], expected)
+      assert_every_function_answers(conn, "SELECT ?1", [1 | :tail], expected)
       assert TypeExtension.encode_params([1 | :tail], [IntDoubler]) == expected
     end
 
     test "the tail's own kind is what the refusal names", %{conn: conn} do
       expected = {:error, {:expected_list, %{reason: :improper_tail, value_type: :integer}}}
 
-      assert_same_on_every_door(conn, "SELECT ?1", [1 | 2], expected)
+      assert_every_function_answers(conn, "SELECT ?1", [1 | 2], expected)
       assert TypeExtension.encode_params([1 | 2], [IntDoubler]) == expected
     end
 
@@ -625,7 +625,7 @@ defmodule Xqlite.TypeExtensionTest do
       expected =
         {:error, {:expected_keyword_list, %{reason: :improper_tail, value_type: :atom}}}
 
-      assert_same_on_every_door(conn, "SELECT :a", [{:a, 1} | :tail], expected)
+      assert_every_function_answers(conn, "SELECT :a", [{:a, 1} | :tail], expected)
       assert TypeExtension.encode_params([{:a, 1} | :tail], [IntDoubler]) == expected
 
       assert TypeExtension.encode_params([{:a, 1} | 2], [IntDoubler]) ==
@@ -640,7 +640,7 @@ defmodule Xqlite.TypeExtensionTest do
         {:error,
          {:expected_keyword_tuple, %{reason: :bad_element, position: 2, value_type: :integer}}}
 
-      assert_same_on_every_door(conn, "SELECT :a", [{:a, 1}, 2], expected)
+      assert_every_function_answers(conn, "SELECT :a", [{:a, 1}, 2], expected)
       assert TypeExtension.encode_params([{:a, 1}, 2], [IntDoubler]) == {:ok, [{:a, 2}, 2]}
     end
 
@@ -648,7 +648,7 @@ defmodule Xqlite.TypeExtensionTest do
       for {term, type} <- [{:foo, :atom}, {%{}, :map}, {42, :integer}] do
         expected = {:error, {:expected_list, %{reason: :not_a_list, value_type: type}}}
 
-        assert_same_on_every_door(conn, "SELECT ?1", term, expected)
+        assert_every_function_answers(conn, "SELECT ?1", term, expected)
         assert TypeExtension.encode_params(term, [IntDoubler]) == expected
       end
     end
@@ -1214,7 +1214,7 @@ defmodule Xqlite.TypeExtensionTest do
       assert {:ok, %{rows: [[1]]}} = Xqlite.query(conn, "SELECT ?1", [1])
     end
 
-    test "every door that takes the option judges it the same way", %{conn: conn} do
+    test "every function that takes the option judges it the same way", %{conn: conn} do
       assert :ok = Xqlite.execute_batch(conn, "CREATE TABLE ext_rows (v)")
       assert {:ok, stmt} = Xqlite.prepare(conn, "SELECT ?1")
       bad = [Xqlite.TypeExtension.JSON | :x]
@@ -1403,7 +1403,7 @@ defmodule Xqlite.TypeExtensionTest do
                Xqlite.query(conn, "SELECT ?1", [1], type_extensions: [ReloadedExtension])
     end
 
-    property "every door reports the first element that is no extension", %{conn: conn} do
+    property "every function reports the first element that is no extension", %{conn: conn} do
       assert :ok = Xqlite.execute_batch(conn, "CREATE TABLE law_rows (v)")
       assert {:ok, stmt} = Xqlite.prepare(conn, "SELECT ?1")
 
@@ -1413,7 +1413,7 @@ defmodule Xqlite.TypeExtensionTest do
         expected = expected_outcome(extensions)
 
         conn
-        |> door_answers(stmt, extensions)
+        |> function_answers(stmt, extensions)
         |> Enum.each(fn answer -> assert expected == outcome(answer) end)
       end
 
@@ -1425,7 +1425,7 @@ defmodule Xqlite.TypeExtensionTest do
   # Helpers
   # ---------------------------------------------------------------------------
 
-  defp door_answers(conn, stmt, extensions) do
+  defp function_answers(conn, stmt, extensions) do
     opts = [type_extensions: extensions]
 
     [
@@ -1457,14 +1457,14 @@ defmodule Xqlite.TypeExtensionTest do
   # The same call with a working extension and with none: a parameter term
   # the chain cannot walk has to answer the same thing on both settings,
   # because without one the term travels untouched to the native walk.
-  defp assert_same_on_every_door(conn, sql, params, expected) do
+  defp assert_every_function_answers(conn, sql, params, expected) do
     for extensions <- [[], [IntDoubler]],
-        {door, answer} <- chain_doors(conn, sql, params, extensions) do
-      assert {door, extensions, expected} == {door, extensions, answer}
+        {function, answer} <- answers_by_function(conn, sql, params, extensions) do
+      assert {function, extensions, expected} == {function, extensions, answer}
     end
   end
 
-  defp chain_doors(conn, sql, params, extensions) do
+  defp answers_by_function(conn, sql, params, extensions) do
     opts = [type_extensions: extensions]
     assert {:ok, stmt} = Xqlite.prepare(conn, sql)
 

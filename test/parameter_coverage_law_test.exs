@@ -1,13 +1,13 @@
 defmodule Xqlite.ParameterCoverageLawTest do
   @moduledoc """
-  Every door that takes parameters judges the list the same way, before a
+  Every function that takes parameters judges the list the same way, before a
   single value is bound.
 
   A plain list is positional: its length must be the statement's own
   parameter count, otherwise `{:invalid_parameter_count, %{expected: _,
-  provided: _}}`. Both numbers are the same on every door, and every door
-  measures the list before it binds anything, so `provided` is the list's
-  own length even when the list is longer than the statement can take.
+  provided: _}}`. Both numbers are the same from every function, and every
+  function measures the list before it binds anything, so `provided` is the
+  list's own length even when the list is longer than the statement can take.
 
   A keyword list is named and must name every parameter of the statement,
   each exactly once. Three refusals, in this order: a key the statement does
@@ -41,7 +41,7 @@ defmodule Xqlite.ParameterCoverageLawTest do
 
   @moduletag timeout: 300_000
 
-  @doors [
+  @functions [
     :stream,
     :bind_step,
     :explain_analyze,
@@ -91,17 +91,17 @@ defmodule Xqlite.ParameterCoverageLawTest do
          %{conn: conn} do
       sql = "UPDATE count_rows SET v = ?1"
 
-      for door <- @doors do
+      for function <- @functions do
         reseed(conn)
 
-        assert {:refused, 1, 0} == shape(call(door, conn, sql, [])),
-               "door #{inspect(door)} accepted an empty list"
+        assert {:refused, 1, 0} == shape(call(function, conn, sql, [])),
+               "#{inspect(function)} accepted an empty list"
 
         assert "seed" == stored(conn)
       end
     end
 
-    test "a list two elements too long is refused, counted the same on every door",
+    test "a list two elements too long is refused, counted the same by every function",
          %{conn: conn} do
       sql = "UPDATE count_rows SET v = ?1"
 
@@ -117,17 +117,17 @@ defmodule Xqlite.ParameterCoverageLawTest do
       assert "seed" == stored(conn)
     end
 
-    property "a list of the wrong length is refused by every door, and nothing moves",
+    property "a list of the wrong length is refused by every function, and nothing moves",
              %{conn: conn} do
       check all(
               expected <- integer(0..3),
               provided <- integer(0..4),
-              door <- member_of(@doors),
+              function <- member_of(@functions),
               max_runs: 2000
             ) do
         reseed(conn)
         values = values_for(provided)
-        answer = shape(call(door, conn, sql_for(expected), values))
+        answer = shape(call(function, conn, sql_for(expected), values))
 
         case provided == expected do
           true ->
@@ -215,9 +215,9 @@ defmodule Xqlite.ParameterCoverageLawTest do
     end
 
     # The name walk reads a parameter's name back from SQLite as UTF-8. It
-    # never sees one that is not, because every door refuses the SQL text
+    # never sees one that is not, because every function refuses the SQL text
     # first.
-    test "SQL holding a parameter name that is no UTF-8 is refused at the door",
+    test "SQL holding a parameter name that is no UTF-8 is refused at the call",
          %{conn: conn} do
       sql = "SELECT :" <> <<255>>
 
@@ -307,13 +307,13 @@ defmodule Xqlite.ParameterCoverageLawTest do
              %{conn: conn} do
       check all(
               {prefixes, shape} <- named_case(),
-              door <- member_of(@doors),
+              function <- member_of(@functions),
               max_runs: 2000
             ) do
         reseed(conn)
         names = names_for(prefixes)
         params = named_params(names, shape)
-        answer = shape(call(door, conn, named_sql(names), params))
+        answer = shape(call(function, conn, named_sql(names), params))
 
         assert named_expectation(names, shape) == answer
         assert named_stored(names, shape) == stored(conn)
@@ -425,7 +425,7 @@ defmodule Xqlite.ParameterCoverageLawTest do
     {:duplicate, name}
   end
 
-  # A keyword list that keeps nothing is an empty list, which every door
+  # A keyword list that keeps nothing is an empty list, which every function
   # reads as zero parameters and counts.
   defp dropped_expectation(names, keeps) do
     case Enum.any?(keeps) do

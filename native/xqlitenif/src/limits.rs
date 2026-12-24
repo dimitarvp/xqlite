@@ -104,11 +104,11 @@ pub(crate) unsafe fn length_limit(db_handle: *mut ffi::sqlite3) -> usize {
     limit.max(0) as usize
 }
 
-/// Refuses a name a door binds as a parameter by the limit every bound value
-/// is judged against, before the bind, so the refusal leaves the statement
-/// untouched. Its one caller is `schema.rs:create_sql`, behind
-/// `XqliteNIF.get_create_sql/2`. The four PRAGMA-based schema doors build the
-/// name into the SQL text instead and never come here: they answer SQLite's
+/// Refuses a name a function binds as a parameter by the limit every bound
+/// value is judged against, before the bind, so the refusal leaves the
+/// statement untouched. Its one caller is `schema.rs:create_sql`, behind
+/// `XqliteNIF.get_create_sql/2`. The four PRAGMA-based schema functions build
+/// the name into the SQL text instead and never come here: they answer SQLite's
 /// `:too_big` only when the text they built passes `SQLITE_LIMIT_SQL_LENGTH`,
 /// which a 5 000-byte name does not at that limit's default.
 ///

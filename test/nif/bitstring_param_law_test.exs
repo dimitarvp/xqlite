@@ -1,14 +1,15 @@
 defmodule Xqlite.NIF.BitstringParamLawTest do
   @moduledoc """
-  A parameter whose bit size is not a whole number of bytes, over every door.
+  A parameter whose bit size is not a whole number of bytes, in every function
+  that takes parameters.
 
   The BEAM has one term type for binaries and bitstrings alike, so the binder
   meets both in the same arm; a binary binds as TEXT or BLOB by its UTF-8
   validity (`Xqlite.NIF.BlobParamLawTest` states that half), and the only value
   left for the arm to refuse is a bitstring that is not a whole number of
-  bytes. The law: every door that takes parameters refuses it as
+  bytes. The law: every function that takes parameters refuses it as
   `{:unsupported_data_type, :bitstring}`, wherever in the parameter list it
-  sits and whatever the door.
+  sits and whatever the function.
 
   The shape carries no position, so the law varies where the bitstring sits and
   asserts the shape alone. The anchor beside it pins one bitstring and one pid,
@@ -32,18 +33,18 @@ defmodule Xqlite.NIF.BitstringParamLawTest do
                Xqlite.query(conn, "SELECT ?1", [self()])
     end
 
-    property "every parameter door refuses it, wherever it sits", %{conn: conn} do
+    property "every function that takes parameters refuses it, wherever it sits", %{conn: conn} do
       check all({bits, position, count} <- placement(), max_runs: 2000) do
         params = params_with(bits, position, count)
 
-        for {door, answer} <- doors(conn, count, params, bits) do
-          assert {^door, {:error, @refusal}} = {door, answer}
+        for {function, answer} <- answers_by_function(conn, count, params, bits) do
+          assert {^function, {:error, @refusal}} = {function, answer}
         end
       end
     end
   end
 
-  defp doors(conn, count, params, bits) do
+  defp answers_by_function(conn, count, params, bits) do
     sql = positional_sql(count)
 
     [

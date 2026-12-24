@@ -3975,7 +3975,7 @@ defmodule Xqlite do
 
   @doc false
   # The names the NIF gives a term's kind, so a refusal reads the same
-  # whichever side of the door produced it. Public so the extension chain
+  # whether Elixir or the NIF produced it. Public so the extension chain
   # names the kinds the same way.
   @spec term_type(term()) :: atom()
   def term_type(term) when is_atom(term), do: :atom

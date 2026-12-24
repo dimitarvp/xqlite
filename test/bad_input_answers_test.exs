@@ -5,10 +5,10 @@ defmodule Xqlite.BadInputAnswersTest do
   `Xqlite` says an argument of the wrong type raises at the call — from a
   guard or from the native function's argument decoding — and that a value of
   the right type this library or SQLite refuses is an answer instead.
-  `Xqlite.Pragma` names the three answers its doors give for a key that is no
-  name, a value no pragma takes and an argument a pragma cannot take, and the
-  one raise it keeps, for a connection that is not one. `XqliteNIF` says its
-  raw stubs raise on a term the native side cannot decode.
+  `Xqlite.Pragma` names the three answers its functions give for a key that is
+  no name, a value no pragma takes and an argument a pragma cannot take, and
+  the one raise it keeps, for a connection that is not one. `XqliteNIF` says
+  its raw stubs raise on a term the native side cannot decode.
   """
 
   use ExUnit.Case, async: true
@@ -91,7 +91,7 @@ defmodule Xqlite.BadInputAnswersTest do
                P.get(conn, :user_version, 42)
     end
 
-    test "a pragma door raises only for a connection that is not one" do
+    test "a pragma function raises only for a connection that is not one" do
       assert_raise ArgumentError, fn -> P.get(:not_a_connection, :user_version) end
     end
 

@@ -63,10 +63,10 @@ defmodule Xqlite.ArgumentValidationLawTest do
     StreamData.filter(StreamData.atom(:alphanumeric), fn atom -> atom not in accepted end)
   end
 
-  # The raw stream door takes the connection, the SQL and the parameters, and
-  # nothing else: an argument no code reads cannot be judged, so it is not
+  # The raw stream function takes the connection, the SQL and the parameters,
+  # and nothing else: an argument no code reads cannot be judged, so it is not
   # there to be passed.
-  test "the raw stream door takes three arguments and no more" do
+  test "the raw stream function takes three arguments and no more" do
     assert {:module, XqliteNIF} = Code.ensure_loaded(XqliteNIF)
     assert function_exported?(XqliteNIF, :stream_open, 3)
     refute function_exported?(XqliteNIF, :stream_open, 4)
@@ -90,8 +90,8 @@ defmodule Xqlite.ArgumentValidationLawTest do
       end
     end
 
-    # Every door prepares the SQL before it reads the parameters, so a call
-    # that is wrong in both ways reports the SQL. One example per door keeps
+    # Every function prepares the SQL before it reads the parameters, so a call
+    # that is wrong in both ways reports the SQL. One example per function keeps
     # that order visible: a change to it shows up here, not in a user's code.
     test "a bad SQL and a bad parameter together answer the SQL error", %{conn: conn} do
       sql = "this is not sql"
@@ -107,8 +107,8 @@ defmodule Xqlite.ArgumentValidationLawTest do
         {:stream, Xqlite.stream(conn, sql, params)}
       ]
 
-      for {door, answer} <- answers do
-        assert {^door, {:error, {:sql_input_error, %{code: 1}}}} = {door, answer}
+      for {function, answer} <- answers do
+        assert {^function, {:error, {:sql_input_error, %{code: 1}}}} = {function, answer}
       end
 
       assert :ok = Xqlite.close(conn)

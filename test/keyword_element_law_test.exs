@@ -1,11 +1,11 @@
 defmodule Xqlite.KeywordElementLawTest do
   @moduledoc """
-  An element that does not belong in a keyword parameter list, at every door
-  that takes one.
+  An element that does not belong in a keyword parameter list, in every
+  function that takes one.
 
   A parameter list is read as a keyword list when its first element is an
   `{atom, value}` pair, so an element that is not one can only sit at position
-  two or later. The law: every such door answers
+  two or later. The law: every such function answers
   `{:error, {:expected_keyword_tuple, %{reason: :bad_element, position: n,
   value_type: type}}}`, naming the one-based position of the element and the
   kind of term it is, and never the caller's own value.
@@ -25,7 +25,7 @@ defmodule Xqlite.KeywordElementLawTest do
 
   @sql "SELECT :p1"
 
-  @doors [
+  @functions [
     :nif_query,
     :nif_execute,
     :nif_query_with_changes,
@@ -50,48 +50,48 @@ defmodule Xqlite.KeywordElementLawTest do
              NIF.query(fresh_conn(), @sql, [:not_a_tuple, {:p1, 1}])
   end
 
-  test "every keyword-taking door names the position of the bad element" do
-    for door <- @doors do
+  test "every keyword-taking function names the position of the bad element" do
+    for function <- @functions do
       list = [{:p1, 1}, {:p2, 2}, :not_a_tuple]
-      answer = answer(door, list)
+      answer = answer(function, list)
 
-      assert {^door,
+      assert {^function,
               {:error,
                {:expected_keyword_tuple,
-                %{reason: :bad_element, position: 3, value_type: :atom}}}} = {door, answer}
+                %{reason: :bad_element, position: 3, value_type: :atom}}}} = {function, answer}
     end
   end
 
-  property "every door names the position and the kind of the bad element" do
+  property "every function names the position and the kind of the bad element" do
     check all(
-            door <- member_of(@doors),
+            function <- member_of(@functions),
             pairs <- integer(1..6),
             element <- hostile_element(),
             position <- integer(2..(pairs + 1)),
             max_runs: 2000
           ) do
       list = with_element(pairs, element, position)
-      answer = answer(door, list)
+      answer = answer(function, list)
       type = type_of(element)
 
-      assert {^door,
+      assert {^function,
               {:error,
                {:expected_keyword_tuple,
                 %{reason: :bad_element, position: ^position, value_type: ^type}}}} =
-               {door, answer}
+               {function, answer}
     end
   end
 
   property "the same element first is refused by the positional decode" do
     check all(
-            door <- member_of(@doors),
+            function <- member_of(@functions),
             pairs <- integer(1..6),
             element <- hostile_element(),
             max_runs: 2000
           ) do
       list = with_element(pairs, element, 1)
 
-      assert {^door, {:error, {tag, _payload}}} = {door, answer(door, list)}
+      assert {^function, {:error, {tag, _payload}}} = {function, answer(function, list)}
       assert tag in [:unsupported_atom, :unsupported_data_type]
     end
   end
@@ -127,7 +127,7 @@ defmodule Xqlite.KeywordElementLawTest do
     conn
   end
 
-  defp answer(door, list), do: call(door, fresh_conn(), list)
+  defp answer(function, list), do: call(function, fresh_conn(), list)
 
   defp call(:nif_query, conn, list), do: NIF.query(conn, @sql, list)
 

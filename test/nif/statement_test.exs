@@ -413,7 +413,9 @@ defmodule Xqlite.NIF.StatementTest do
       assert {:ok, _pragma} = Xqlite.execute(conn, "PRAGMA foreign_keys=ON" <> comment, [])
     end
 
-    test "a comment-only text holds no statement at any limit or door", %{conn: conn} do
+    test "a comment-only text holds no statement at any limit, whatever the function", %{
+      conn: conn
+    } do
       long_comment = "-- " <> String.duplicate("c", 60)
 
       assert {:error, :no_statement} = Xqlite.query(conn, long_comment, [])
@@ -443,7 +445,7 @@ defmodule Xqlite.NIF.StatementTest do
       end
     end
 
-    test "the batch doors judge the batch size before anything else", %{conn: conn} do
+    test "the batch functions judge the batch size before anything else", %{conn: conn} do
       {:ok, stmt} = Xqlite.prepare(conn, "SELECT ?1")
       {:ok, token} = Xqlite.create_cancel_token()
 

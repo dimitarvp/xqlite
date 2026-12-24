@@ -27,8 +27,8 @@ defmodule Xqlite.StreamResourceCallbacks do
 
   @default_batch_size 500
 
-  # The fetch door decodes the caller's number as a signed 64-bit integer, so
-  # a bigger one never reaches it at all.
+  # The fetch function decodes the caller's number as a signed 64-bit integer,
+  # so a bigger one never reaches it at all.
   @max_batch_size 9_223_372_036_854_775_807
 
   @doc false
@@ -52,8 +52,8 @@ defmodule Xqlite.StreamResourceCallbacks do
     end
   end
 
-  # The fetch door answers this for its own argument; judging it here means a
-  # stream that cannot fetch is refused where the caller asked for it, rather
+  # The fetch function answers this for its own argument; judging it here means
+  # a stream that cannot fetch is refused where the caller asked for it, rather
   # than on the first element it takes out of the stream.
   defp validate_batch_size(opts) do
     case Keyword.get(opts, :batch_size, @default_batch_size) do

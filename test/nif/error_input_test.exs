@@ -257,7 +257,9 @@ defmodule Xqlite.NIF.ErrorInputTest do
                  NIF.execute(conn, sql, [])
       end
 
-      test "SQL text that is not UTF-8 is refused on every SQL door", %{conn: conn} do
+      test "SQL text that is not UTF-8 is refused by every function that takes SQL", %{
+        conn: conn
+      } do
         sql = "SELECT " <> <<255>>
 
         assert {:error, :invalid_utf8_in_string} = NIF.query(conn, sql, [])
@@ -293,13 +295,13 @@ defmodule Xqlite.NIF.ErrorInputTest do
       end
 
       test "every text argument of the raw NIFs refuses bytes that are no UTF-8", %{conn: conn} do
-        for {door, call} <- text_doors(conn, <<109, 97, 255, 110>>) do
-          assert {^door, {:error, :invalid_utf8_in_string}} = {door, call.()}
+        for {argument, call} <- text_calls(conn, <<109, 97, 255, 110>>) do
+          assert {^argument, {:error, :invalid_utf8_in_string}} = {argument, call.()}
         end
       end
 
       test "every text argument still raises for a term that is no binary", %{conn: conn} do
-        for {_door, call} <- text_doors(conn, 42) do
+        for {_argument, call} <- text_calls(conn, 42) do
           assert_raise ArgumentError, fn -> call.() end
         end
       end
@@ -354,7 +356,7 @@ defmodule Xqlite.NIF.ErrorInputTest do
   # One call per argument the native side reads as caller text, each with the
   # text position holding `value`. The calls are functions so a test can run
   # them for an answer or for a raise.
-  defp text_doors(conn, value) do
+  defp text_calls(conn, value) do
     assert {:ok, session} = NIF.session_new(conn)
     path = tmp_db_path("bad_text_arg")
 

@@ -9,8 +9,8 @@ defmodule Xqlite.StatementValueErrorTest do
   row after it. `step/1` reports it at once. `multi_step/2` and
   its `:cancel_tokens` form hand back the rows they read before it in the
   same batch and hold the error back; the next call that reads a row answers
-  it, whichever of the three doors makes that call. `reset/1` and
-  `finalize/1` drop an error that was held back.
+  it, whichever of the three it is. `reset/1` and `finalize/1` drop an error
+  that was held back.
 
   A `sqlite3_step` that fails outright — a runtime error in the SQL, a
   trigger's `RAISE` — stepped past no row at all. It is answered at once,
@@ -124,7 +124,7 @@ defmodule Xqlite.StatementValueErrorTest do
       assert :ok = Xqlite.finalize(stmt)
     end
 
-    test "the cancellable door answers exactly like its plain twin", %{conn: conn} do
+    test "the cancellable call answers exactly like its plain twin", %{conn: conn} do
       token = new_token()
       stmt = seeded_statement(conn, 4, 2)
 
@@ -140,7 +140,7 @@ defmodule Xqlite.StatementValueErrorTest do
       assert :ok = Xqlite.finalize(stmt)
     end
 
-    test "the cancellable door reports a bad first row at once", %{conn: conn} do
+    test "the cancellable call reports a bad first row at once", %{conn: conn} do
       token = new_token()
       stmt = seeded_statement(conn, 1, 1)
 
@@ -151,17 +151,17 @@ defmodule Xqlite.StatementValueErrorTest do
       assert :ok = Xqlite.finalize(stmt)
     end
 
-    property "the answers follow the rule, whatever the doors are called in",
+    property "the answers follow the rule, whatever order the calls come in",
              %{conn: conn} do
       check all(
               count <- integer(1..8),
               bad <- integer(1..count),
               plan <- plan(),
-              door <- member_of([:multi_step, :multi_step_cancellable]),
+              function <- member_of([:multi_step, :multi_step_cancellable]),
               max_runs: 2000
             ) do
         stmt = seeded_statement(conn, count, bad)
-        answers = drive(door, stmt, plan, plan, [], @fuel)
+        answers = drive(function, stmt, plan, plan, [], @fuel)
         assert :ok = Xqlite.finalize(stmt)
 
         assert expected_answers(count, bad, plan) == answers
@@ -227,7 +227,7 @@ defmodule Xqlite.StatementValueErrorTest do
       assert :ok = Xqlite.finalize(stmt)
     end
 
-    test "the cancellable door answers a failed step like its plain twin", %{conn: conn} do
+    test "the cancellable call answers a failed step like its plain twin", %{conn: conn} do
       assert {:ok, stmt} = Xqlite.prepare(conn, overflow_sql())
 
       assert {:error, {:sqlite_failure, %{}}} =
@@ -291,7 +291,7 @@ defmodule Xqlite.StatementValueErrorTest do
   defp abort_sql, do: "INSERT INTO sink (id) SELECT id FROM step_rows ORDER BY id"
 
   # The rows SQLite itself hands back for the same query with the unreadable
-  # row left out — the oracle for everything the doors delivered.
+  # row left out — the oracle for everything the calls delivered.
   defp good_rows(conn, bad) do
     assert {:ok, %{rows: rows}} =
              Xqlite.query(
@@ -313,7 +313,7 @@ defmodule Xqlite.StatementValueErrorTest do
 
   # A run is a sequence of calls, cycled until the statement reports itself
   # exhausted: one row at a time through `step/1`, or a batch of up to four
-  # through the door under test.
+  # through the function under test.
   defp plan do
     list_of(one_of([constant(:step), tuple({constant(:batch), integer(1..4)})]),
       min_length: 1,
@@ -321,21 +321,22 @@ defmodule Xqlite.StatementValueErrorTest do
     )
   end
 
-  defp drive(_door, _stmt, _plan, _rest, acc, 0), do: Enum.reverse(acc)
+  defp drive(_function, _stmt, _plan, _rest, acc, 0), do: Enum.reverse(acc)
 
-  defp drive(door, stmt, plan, [], acc, left), do: drive(door, stmt, plan, plan, acc, left)
+  defp drive(function, stmt, plan, [], acc, left),
+    do: drive(function, stmt, plan, plan, acc, left)
 
-  defp drive(door, stmt, plan, [next | rest], acc, left) do
-    answer = shape(call(door, stmt, next))
+  defp drive(function, stmt, plan, [next | rest], acc, left) do
+    answer = shape(call(function, stmt, next))
     acc = [answer | acc]
 
     case exhausted?(answer) do
       true -> Enum.reverse(acc)
-      false -> drive(door, stmt, plan, rest, acc, left - 1)
+      false -> drive(function, stmt, plan, rest, acc, left - 1)
     end
   end
 
-  defp call(_door, stmt, :step), do: Xqlite.step(stmt)
+  defp call(_function, stmt, :step), do: Xqlite.step(stmt)
   defp call(:multi_step, stmt, {:batch, size}), do: Xqlite.multi_step(stmt, size)
 
   defp call(:multi_step_cancellable, stmt, {:batch, size}),
@@ -353,11 +354,11 @@ defmodule Xqlite.StatementValueErrorTest do
   defp exhausted?(:done), do: true
   defp exhausted?(_answer), do: false
 
-  # The rule the doors follow, from the first call to the one that reports the
-  # statement exhausted: a batch hands back rows until it meets the bad row
+  # The rule the answers follow, from the first call to the one that reports
+  # the statement exhausted: a batch hands back rows until it meets the bad row
   # and is cut short before it, `step/1` hands back one row at a time, and
   # the error a cut-short batch held back is answered by the next call that
-  # reads a row, whichever door makes it.
+  # reads a row, whichever function it calls.
   defp expected_answers(count, bad, plan) do
     calls(%{position: 1, held_back: false}, count, bad, plan, plan, [], @fuel)
   end

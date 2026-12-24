@@ -1,21 +1,22 @@
 defmodule Xqlite.ImproperListLawTest do
   @moduledoc """
-  An improper list — a list whose tail is not a list, like `[1 | 2]` — at
-  every door that takes one.
+  An improper list — a list whose tail is not a list, like `[1 | 2]` — in
+  every function that takes one.
 
-  The law: every such door answers a structured refusal naming the improper
-  tail, and no door lets the term reach a decoder that cannot describe it.
-  The refusal carries the reason and the type of the term that stopped the
+  The law: every such function answers a structured refusal naming the
+  improper tail, and none lets the term reach a decoder that cannot describe
+  it. The refusal carries the reason and the type of the term that stopped the
   walk, so a caller can tell "your list has a broken tail" from "that is not
   a list at all".
 
-  A parameter door is driven twice, once with a type extension on and once
-  without, because the two settings walk the list in different places: with
-  no extension the term travels untouched to the native walk, and with one
-  the encode chain walks it in Elixir first. The answer has to be the same.
+  A function that takes parameters is driven twice, once with a type extension
+  on and once without, because the two settings walk the list in different
+  places: with no extension the term travels untouched to the native walk, and
+  with one the encode chain walks it in Elixir first. The answer has to be the
+  same.
 
-  Every generated input gets its own connection: a door that fails this law
-  does so from inside the connection's lock, which leaves the connection
+  Every generated input gets its own connection: a function that fails this
+  law does so from inside the connection's lock, which leaves the connection
   unusable for the rest of the process, and a shared one would make every
   later input fail for that reason instead of its own.
   """
@@ -27,11 +28,11 @@ defmodule Xqlite.ImproperListLawTest do
 
   @moduletag timeout: 300_000
 
-  # Each door: the kind of element its list holds, and the tag it refuses
+  # Each function: the kind of element its list holds, and the tag it refuses
   # with. Every argument the library reads as a list. A token list is named
-  # by its own tag on both sides of the door, so `:expected_list` on a
-  # cancellable call is always about its parameters.
-  @doors [
+  # by its own tag, in Elixir and in the raw NIFs alike, so `:expected_list`
+  # on a cancellable call is always about its parameters.
+  @functions [
     {:stream_params, :value, :expected_list},
     {:stream_keyword, :pair, :expected_keyword_list},
     {:bind2_params, :value, :expected_list},
@@ -106,35 +107,35 @@ defmodule Xqlite.ImproperListLawTest do
              |> Enum.to_list()
   end
 
-  test "every list-taking door refuses an improper list" do
-    for {door, kind, tag} <- @doors do
+  test "every list-taking function refuses an improper list" do
+    for {function, kind, tag} <- @functions do
       list = improper(elements(kind, 2), :tail_atom)
-      answer = answer(door, list)
+      answer = answer(function, list)
 
-      assert {^door, {:error, {^tag, %{reason: :improper_tail, value_type: :atom}}}} =
-               {door, answer}
+      assert {^function, {:error, {^tag, %{reason: :improper_tail, value_type: :atom}}}} =
+               {function, answer}
     end
   end
 
-  property "every list-taking door refuses a generated improper list" do
+  property "every list-taking function refuses a generated improper list" do
     check all(
-            {door, kind, tag} <- member_of(@doors),
+            {function, kind, tag} <- member_of(@functions),
             count <- integer(1..4),
             tail <- tail(),
             max_runs: 2000
           ) do
       list = improper(elements(kind, count), tail)
-      answer = answer(door, list)
+      answer = answer(function, list)
       type = type_of(tail)
 
-      assert {^door, {:error, {^tag, %{reason: :improper_tail, value_type: ^type}}}} =
-               {door, answer}
+      assert {^function, {:error, {^tag, %{reason: :improper_tail, value_type: ^type}}}} =
+               {function, answer}
     end
   end
 
-  # `nil` is the one non-list term every parameter door reads as "no
-  # parameters at all", so it is the exception the law above leaves out.
-  test "nil binds nothing on every parameter door" do
+  # `nil` is the one non-list term every function that takes parameters reads
+  # as "no parameters at all", so it is the exception the law above leaves out.
+  test "nil binds nothing on every function that takes parameters" do
     conn = fresh_conn()
 
     assert {:ok, %{rows: [[1]]}} = NIF.query(conn, "SELECT 1", nil)
@@ -165,9 +166,10 @@ defmodule Xqlite.ImproperListLawTest do
     check all(term <- tail(), max_runs: 2000) do
       type = type_of(term)
 
-      for {door, answer} <- not_a_list_answers(term) do
-        assert {^door, {:error, {:expected_list, %{reason: :not_a_list, value_type: ^type}}}} =
-                 {door, answer}
+      for {function, answer} <- not_a_list_answers(term) do
+        assert {^function,
+                {:error, {:expected_list, %{reason: :not_a_list, value_type: ^type}}}} =
+                 {function, answer}
       end
     end
   end
@@ -193,7 +195,7 @@ defmodule Xqlite.ImproperListLawTest do
   end
 
   # `nil` is left out on purpose: it is not a list either, but it is the one
-  # non-list term the parameter doors read as "no parameters".
+  # non-list term the functions that take parameters read as "no parameters".
   defp tail do
     [integer(), atom(:alphanumeric), binary(), float(), tuple({integer(), integer()})]
     |> one_of()
@@ -235,13 +237,13 @@ defmodule Xqlite.ImproperListLawTest do
     conn
   end
 
-  # `execute/4` refuses a statement that returns rows, so its door writes one.
+  # `execute/4` refuses a statement that returns rows, so its call writes one.
   defp insert_sql(conn, placeholder) do
     assert :ok = NIF.execute_batch(conn, "CREATE TABLE improper_rows (v)")
     "INSERT INTO improper_rows (v) VALUES (#{placeholder})"
   end
 
-  defp answer(door, list), do: call(door, fresh_conn(), list)
+  defp answer(function, list), do: call(function, fresh_conn(), list)
 
   defp call(:stream_params, conn, list), do: Xqlite.stream(conn, "SELECT ?1", list)
 
@@ -406,8 +408,9 @@ defmodule Xqlite.ImproperListLawTest do
   defp call(:explain_analyze_keyword_extension, conn, list),
     do: Xqlite.explain_analyze(conn, "SELECT :p1", list, @extension_opts)
 
-  # The two chain functions judge the list they are handed before any door
-  # sees it, and with no extension on the list they judge it all the same.
+  # The two chain functions judge the list they are handed before any other
+  # function sees it, and with no extension on the list they judge it all the
+  # same.
   defp call(:encode_params_no_extensions, _conn, list),
     do: Xqlite.TypeExtension.encode_params(list, [])
 

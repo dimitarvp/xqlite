@@ -2,7 +2,7 @@
 
 SQLite has no PostGIS built in, but the ecosystem's answer —
 [SpatiaLite](https://www.gaia-gis.it/fossil/libspatialite/index) — is
-a loadable extension, and xqlite's extension loading is the doorway.
+a loadable extension, and xqlite's extension loading is how you load it.
 This guide is **doc-first**: xqlite does not bundle or test SpatiaLite
 in CI; it documents the pattern that works with the machinery xqlite
 ships (opt-in extension loading against the bundled SQLite — loadable

@@ -8,9 +8,9 @@ defmodule Xqlite.StreamColumnNameLawTest do
   are all different. Two the same are refused at open, before a row is read,
   and the refusal carries the first name that repeats in SQLite's own order;
   when the names are all different, each row is a map with one key per column
-  and every value under its own name. The doors that answer lists —
-  `Xqlite.query/4` and the raw stream doors — are untouched and keep both
-  values.
+  and every value under its own name. The functions that answer
+  lists — `Xqlite.query/4` and the raw stream functions — are untouched and
+  keep both values.
   """
 
   use ExUnit.Case, async: true
@@ -78,7 +78,7 @@ defmodule Xqlite.StreamColumnNameLawTest do
              Xqlite.stream(conn, "SELECT 1 AS a, 2 AS b, 3 AS b, 4 AS a")
   end
 
-  test "the doors that answer lists keep both values", %{conn: conn} do
+  test "the functions that answer lists keep both values", %{conn: conn} do
     sql = "SELECT ta.v, tb.v FROM ta, tb"
 
     assert {:ok, %{columns: ["v", "v"], rows: [[1, 2]]}} = Xqlite.query(conn, sql)

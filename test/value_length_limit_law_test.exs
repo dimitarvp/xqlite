@@ -4,9 +4,9 @@ defmodule Xqlite.ValueLengthLimitLawTest do
   (`Xqlite.put_limit/3` with `:length`, SQLite's `SQLITE_LIMIT_LENGTH`), and the
   library judges every value against it before it binds anything.
 
-  The law: every door that hands SQLite a value of the caller's — a parameter
-  list, or the object name `XqliteNIF.get_create_sql/2` looks up — refuses a
-  value longer than the connection's limit with
+  The law: every function that hands SQLite a value of the caller's — a
+  parameter list, or the object name `XqliteNIF.get_create_sql/2` looks up —
+  refuses a value longer than the connection's limit with
   `{:error, {:value_too_large, %{byte_size: bytes, limit: limit}}}`, wherever
   in the list that value sits, and nothing is bound and nothing runs — the
   stored row is the oracle. A value shorter than the limit binds like any
@@ -33,7 +33,7 @@ defmodule Xqlite.ValueLengthLimitLawTest do
   # generated limits start there.
   @lowest_limit 30
 
-  @doors [
+  @functions [
     :query,
     :execute,
     :bind,
@@ -45,7 +45,7 @@ defmodule Xqlite.ValueLengthLimitLawTest do
     :nif_get_create_sql
   ]
 
-  @writing_doors [:query, :execute, :nif_query_with_changes]
+  @writing_functions [:query, :execute, :nif_query_with_changes]
 
   for_each_opener "a value longer than the connection's limit" do
     setup %{conn: conn} do
@@ -118,7 +118,7 @@ defmodule Xqlite.ValueLengthLimitLawTest do
       assert {false, 2, :ok} == left_open(conn)
     end
 
-    test "the name an introspection door looks up is judged like a bound value",
+    test "the name an introspection function looks up is judged like a bound value",
          %{conn: conn} do
       assert {:ok, _in_force} = Xqlite.put_limit(conn, :length, 30)
 
@@ -136,7 +136,7 @@ defmodule Xqlite.ValueLengthLimitLawTest do
                Xqlite.query(conn, "SELECT ?1", [%Xqlite.Blob{bytes: :binary.copy(<<0>>, 70)}])
     end
 
-    property "every door refuses a value over the limit, wherever it sits",
+    property "every function refuses a value over the limit, wherever it sits",
              %{conn: conn} do
       check all(
               limit <- integer(@lowest_limit..256),
@@ -144,7 +144,7 @@ defmodule Xqlite.ValueLengthLimitLawTest do
               count <- integer(1..4),
               position <- integer(1..count),
               shape <- member_of([:positional, :named]),
-              door <- member_of(@doors),
+              function <- member_of(@functions),
               max_runs: 2000
             ) do
         reseed(conn)
@@ -154,8 +154,8 @@ defmodule Xqlite.ValueLengthLimitLawTest do
         sql = sql_for(shape, count)
         params = params_for(shape, count, position, value)
 
-        assert {door, {:error, {:value_too_large, %{byte_size: byte_size, limit: limit}}}} ==
-                 {door, call(door, conn, sql, params)}
+        assert {function, {:error, {:value_too_large, %{byte_size: byte_size, limit: limit}}}} ==
+                 {function, call(function, conn, sql, params)}
 
         assert "seed" == stored(conn)
       end
@@ -168,7 +168,7 @@ defmodule Xqlite.ValueLengthLimitLawTest do
               count <- integer(1..4),
               position <- integer(1..count),
               shape <- member_of([:positional, :named]),
-              door <- member_of(@writing_doors),
+              function <- member_of(@writing_functions),
               max_runs: 2000
             ) do
         reseed(conn)
@@ -178,7 +178,7 @@ defmodule Xqlite.ValueLengthLimitLawTest do
         sql = sql_for(shape, count)
         params = params_for(shape, count, position, value)
 
-        assert {door, true} == {door, accepted?(call(door, conn, sql, params))}
+        assert {function, true} == {function, accepted?(call(function, conn, sql, params))}
         assert concatenated(count, position, value) == stored(conn)
       end
     end
@@ -258,8 +258,8 @@ defmodule Xqlite.ValueLengthLimitLawTest do
     answer
   end
 
-  # This door takes a name rather than a parameter list, and binds it the same
-  # way, so it is given the one over-long value the other doors bind.
+  # This function takes a name rather than a parameter list, and binds it the
+  # same way, so it is given the one over-long value the other functions bind.
   defp call(:nif_get_create_sql, conn, _sql, params),
     do: NIF.get_create_sql(conn, longest(params))
 

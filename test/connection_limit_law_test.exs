@@ -82,7 +82,7 @@ defmodule Xqlite.ConnectionLimitLawTest do
                Xqlite.put_limit(conn, :page_size, 1)
     end
 
-    test "a term of the wrong kind is refused at the typed door", %{conn: conn} do
+    test "a term of the wrong kind is refused at the call", %{conn: conn} do
       # Through apply/3, so that the terms of the wrong kind are the test's
       # subject rather than something the compiler judges at the call site.
       assert_raise FunctionClauseError, fn -> apply(Xqlite, :get_limit, [conn, "length"]) end

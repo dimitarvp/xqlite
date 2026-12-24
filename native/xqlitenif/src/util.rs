@@ -358,8 +358,8 @@ pub(crate) enum Params<'a> {
     Positional(Vec<Term<'a>>),
 }
 
-/// A parameter term of `nil` means no parameters, on every door that takes
-/// them: the one producer answers for it, so the doors cannot disagree.
+/// A parameter term of `nil` means no parameters, in every function that takes
+/// them: the one producer answers for it, so the functions cannot disagree.
 pub(crate) fn walk_params<'a>(term: Term<'a>) -> Result<Params<'a>, XqliteError> {
     if term == nil().to_term(term.get_env()) {
         return Ok(Params::Empty);

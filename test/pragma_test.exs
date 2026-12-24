@@ -334,7 +334,7 @@ defmodule XqlitePragmaTest do
       assert {:error, {:invalid_pragma_name, 7}} = P.get(db, 7)
     end
 
-    test "the anchor: nil is no name on any door", %{db: db} do
+    test "the anchor: nil is no name to any function", %{db: db} do
       assert :ok = Xqlite.set_authorizer(db, [:pragma])
       assert {:error, {:unknown_pragma, nil}} = P.get(db, nil)
       assert {:error, {:unknown_pragma, nil}} = P.put(db, nil, 1)
@@ -484,8 +484,8 @@ defmodule XqlitePragmaTest do
 
   # SQLite answers no row at all for some PRAGMAs: memory mapped I/O has no
   # size on a database that is not a file, and one more reports nothing
-  # anywhere. Every read door answers `:no_value` there, and no write door
-  # takes the atom back.
+  # anywhere. Every read function answers `:no_value` there, and no write
+  # function takes the atom back.
   describe "a PRAGMA the connection has no row for" do
     setup do
       assert {:ok, db} = NIF.open_in_memory(":memory:")
@@ -510,7 +510,7 @@ defmodule XqlitePragmaTest do
       assert {:ok, :no_value} = P.get(db, :legacy_file_format)
     end
 
-    test "no write door takes the atom back", %{db: db} do
+    test "no write function takes the atom back", %{db: db} do
       assert {:error, {:invalid_pragma_value, %{pragma: :mmap_size, value: :no_value}}} =
                P.put(db, :mmap_size, :no_value)
     end
@@ -533,9 +533,9 @@ defmodule XqlitePragmaTest do
     end
   end
 
-  # The options are the last argument of every read and write door — and the
-  # third argument too, when it is a keyword list, because the two are merged
-  # before a statement is built. `:db_name` is the only key they carry.
+  # The options are the last argument of every read and write function — and
+  # the third argument too, when it is a keyword list, because the two are
+  # merged before a statement is built. `:db_name` is the only key they carry.
   describe "the options position" do
     setup do
       assert {:ok, db} = NIF.open_in_memory(":memory:")
@@ -581,7 +581,7 @@ defmodule XqlitePragmaTest do
       assert {:ok, [[0, "id" | _rest] | _more]} = P.table_info(db, "people", db_name: "main")
     end
 
-    property "every door refuses options it cannot read, and builds nothing", %{db: db} do
+    property "every function refuses options it cannot read, and builds nothing", %{db: db} do
       assert :ok = Xqlite.set_authorizer(db, [:pragma])
 
       check all(options <- bad_options(), max_runs: 2000) do
@@ -647,7 +647,7 @@ defmodule XqlitePragmaTest do
   end
 
   # Every term a caller can put in the options position that is not a keyword
-  # list of the one key these doors read.
+  # list of the one key these functions read.
   defp bad_options do
     StreamData.one_of([
       StreamData.atom(:alphanumeric),
@@ -668,8 +668,8 @@ defmodule XqlitePragmaTest do
     StreamData.map(StreamData.atom(:alphanumeric), fn tail -> [{:db_name, "main"} | tail] end)
   end
 
-  # A proper keyword list the doors still cannot read: a key they do not know,
-  # or a `:db_name` that is no name.
+  # A proper keyword list the functions still cannot read: a key they do not
+  # know, or a `:db_name` that is no name.
   defp bad_keyword_options do
     StreamData.one_of([
       StreamData.map(StreamData.integer(), fn number -> [db_name: number] end),
@@ -686,7 +686,7 @@ defmodule XqlitePragmaTest do
   end
 
   # What the refusal names: the whole term when it is no keyword list, and the
-  # first pair the doors cannot read when it is one.
+  # first pair the functions cannot read when it is one.
   defp refused_option(options) do
     case Keyword.keyword?(options) do
       true -> Enum.find(options, &bad_option_pair?/1)
@@ -837,30 +837,30 @@ defmodule XqlitePragmaTest do
 
   # SQLite matches a PRAGMA name without regard to case, and the typed schema
   # spells every name in lower-case atoms. A caller who writes the name any
-  # other way must reach the same PRAGMA through every door.
+  # other way must reach the same PRAGMA through every function.
   describe "spellings of a known name" do
     setup do
-      {:ok, canonical: Map.new(P.all(), fn name -> {name, door_answers(name, name)} end)}
+      {:ok, canonical: Map.new(P.all(), fn name -> {name, function_answers(name, name)} end)}
     end
 
     test "the anchor: an upper-case string reads what the lower-case atom reads" do
-      assert door_answers("FOREIGN_KEYS", :foreign_keys) ==
-               door_answers(:foreign_keys, :foreign_keys)
+      assert function_answers("FOREIGN_KEYS", :foreign_keys) ==
+               function_answers(:foreign_keys, :foreign_keys)
     end
 
-    property "every door answers what the canonical atom answers", %{canonical: canonical} do
+    property "every function answers what the canonical atom answers", %{canonical: canonical} do
       check all(
               name <- StreamData.member_of(P.all()),
               spelling <- spelling_of(name),
               max_runs: 2000
             ) do
-        assert door_answers(spelling, name) == Map.get(canonical, name)
+        assert function_answers(spelling, name) == Map.get(canonical, name)
       end
     end
   end
 
-  # A key that is no name is no spelling of one either: every door refuses it
-  # with the key the caller wrote, and builds nothing.
+  # A key that is no name is no spelling of one either: every function refuses
+  # it with the key the caller wrote, and builds nothing.
   describe "a key that is neither an atom nor a string" do
     setup do
       assert {:ok, db} = NIF.open_in_memory(":memory:")
@@ -875,7 +875,7 @@ defmodule XqlitePragmaTest do
       assert {:ok, 0} = P.get(db, :user_version)
     end
 
-    property "every door refuses it, with the key unchanged", %{db: db} do
+    property "every function refuses it, with the key unchanged", %{db: db} do
       assert :ok = Xqlite.set_authorizer(db, [:pragma])
 
       check all(key <- non_name_key(), max_runs: 2000) do
@@ -948,9 +948,10 @@ defmodule XqlitePragmaTest do
   defp write_fk(:switch, db, _name, 1), do: Xqlite.enable_foreign_key_enforcement(db)
   defp write_fk(:switch, db, _name, 0), do: Xqlite.disable_foreign_key_enforcement(db)
 
-  # Every door, on a connection of its own, with a value no PRAGMA accepts so
-  # that nothing is written and the answers depend on the name alone.
-  defp door_answers(key, name) do
+  # What every function answers, on a connection of its own, with a value no
+  # PRAGMA accepts so that nothing is written and the answers depend on the
+  # name alone.
+  defp function_answers(key, name) do
     assert {:ok, db} = NIF.open_in_memory(":memory:")
     :ok = NIF.execute_batch(db, "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT);")
 
@@ -1262,7 +1263,7 @@ defmodule XqlitePragmaTest do
                P.get(db, :table_info, bad)
     end
 
-    test "a db_name option is refused on both doors", %{db: db} do
+    test "a db_name option is refused by both functions", %{db: db} do
       bad = <<109, 97, 255>>
 
       assert {:error,

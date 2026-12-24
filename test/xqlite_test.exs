@@ -304,11 +304,11 @@ defmodule XqliteTest do
         end
       end
 
-      # The fetch door reads the batch size as a signed 64-bit integer, so a
-      # bigger number never reaches it. Left to the fetch, it failed on the
+      # The fetch function reads the batch size as a signed 64-bit integer, so
+      # a bigger number never reaches it. Left to the fetch, it failed on the
       # first batch — and under `on_error: :halt` that was an empty stream
       # with no error at all.
-      test "stream/4 rejects a batch size past the fetch door's range at open",
+      test "stream/4 rejects a batch size past the fetch function's range at open",
            %{conn: conn} do
         sql = "SELECT id FROM stream_test_users;"
 
@@ -322,7 +322,7 @@ defmodule XqliteTest do
         end
       end
 
-      test "stream/4 takes the largest batch size the fetch door reads", %{conn: conn} do
+      test "stream/4 takes the largest batch size the fetch function reads", %{conn: conn} do
         sql = "SELECT id FROM stream_test_users;"
         opts = [batch_size: 9_223_372_036_854_775_807]
 
@@ -332,7 +332,7 @@ defmodule XqliteTest do
                  |> Enum.count()
       end
 
-      property "a batch size outside the fetch door's range is refused at open",
+      property "a batch size outside the fetch function's range is refused at open",
                %{conn: conn} do
         sql = "SELECT id FROM stream_test_users;"
 
@@ -581,8 +581,8 @@ defmodule XqliteTest do
     end
   end
 
-  # Batch sizes the fetch door cannot read: below one, and past either end of
-  # the signed 64-bit range it decodes the caller's number into.
+  # Batch sizes the fetch function cannot read: below one, and past either end
+  # of the signed 64-bit range it decodes the caller's number into.
   defp outside_batch_range do
     StreamData.one_of([
       StreamData.map(StreamData.integer(0..1_000_000), fn step ->

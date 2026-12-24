@@ -3,7 +3,7 @@ defmodule Xqlite.IntegerRangeLawTest do
   SQLite stores an integer in 64 signed bits, and Elixir's integers have no
   size at all, so a parameter can be a number SQLite has no room for.
 
-  The law: every door that takes parameters refuses such a number with
+  The law: every function that takes parameters refuses such a number with
   `{:error, {:integer_out_of_range, %{position: n}}}`, `n` being the value's
   one-based place in the list the caller passed, whether the list is
   positional or a keyword list. Nothing is bound and nothing runs. The raw
@@ -27,7 +27,7 @@ defmodule Xqlite.IntegerRangeLawTest do
   @min_integer -9_223_372_036_854_775_808
   @max_integer 9_223_372_036_854_775_807
 
-  @doors [
+  @functions [
     :query,
     :execute,
     :bind,
@@ -85,21 +85,21 @@ defmodule Xqlite.IntegerRangeLawTest do
       assert "seed" == stored(conn)
     end
 
-    property "every parameter door refuses it by its position", %{conn: conn} do
+    property "every function that takes parameters refuses it by its position", %{conn: conn} do
       check all(
               count <- integer(1..4),
               position <- integer(1..count),
               value <- out_of_range(),
               shape <- member_of([:positional, :named]),
-              door <- member_of(@doors),
+              function <- member_of(@functions),
               max_runs: 2000
             ) do
         reseed(conn)
         sql = sql_for(shape, count)
         params = params_for(shape, count, position, value)
 
-        assert {door, {:error, {:integer_out_of_range, %{position: position}}}} ==
-                 {door, call(door, conn, sql, params)}
+        assert {function, {:error, {:integer_out_of_range, %{position: position}}}} ==
+                 {function, call(function, conn, sql, params)}
 
         assert "seed" == stored(conn)
       end
