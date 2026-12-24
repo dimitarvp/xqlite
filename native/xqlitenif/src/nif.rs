@@ -36,7 +36,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn open(path: TextArg) -> Result<ResourceArc<XqliteConn>, XqliteError> {
-    let result = Connection::open(path.as_str());
+    let result = connection::open(path.as_str(), rusqlite::OpenFlags::default());
     connection::handle_open_result(result, path.into_string(), false)
 }
 
@@ -46,7 +46,7 @@ fn open_in_memory(uri: TextArg) -> Result<ResourceArc<XqliteConn>, XqliteError> 
         ":memory:" => rusqlite::OpenFlags::default(),
         _ => rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_MEMORY,
     };
-    let result = Connection::open_with_flags(uri.as_str(), flags);
+    let result = connection::open(uri.as_str(), flags);
     connection::handle_open_result(result, uri.into_string(), false)
 }
 
@@ -55,7 +55,7 @@ fn open_readonly(path: TextArg) -> Result<ResourceArc<XqliteConn>, XqliteError> 
     let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
         | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
         | rusqlite::OpenFlags::SQLITE_OPEN_URI;
-    let result = Connection::open_with_flags(path.as_str(), flags).and_then(keep_read_only);
+    let result = connection::open(path.as_str(), flags).and_then(keep_read_only);
     connection::handle_open_result(result, path.into_string(), true)
 }
 
@@ -65,7 +65,7 @@ fn open_in_memory_readonly(uri: TextArg) -> Result<ResourceArc<XqliteConn>, Xqli
         | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
         | rusqlite::OpenFlags::SQLITE_OPEN_MEMORY
         | rusqlite::OpenFlags::SQLITE_OPEN_URI;
-    let result = Connection::open_with_flags(uri.as_str(), flags).and_then(keep_read_only);
+    let result = connection::open(uri.as_str(), flags).and_then(keep_read_only);
     connection::handle_open_result(result, uri.into_string(), true)
 }
 
@@ -82,7 +82,7 @@ fn keep_read_only(conn: Connection) -> rusqlite::Result<Connection> {
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn open_temporary() -> Result<ResourceArc<XqliteConn>, XqliteError> {
-    let result = Connection::open("");
+    let result = connection::open("", rusqlite::OpenFlags::default());
     connection::handle_open_result(result, "".to_string(), false)
 }
 
@@ -1749,7 +1749,7 @@ fn deserialize<'a>(
             return Err(XqliteError::InvalidDbName(db_name.to_string()));
         }
         let bytes = data.as_slice();
-        judge_image(bytes, read_only)?;
+        judge_image(conn, bytes, read_only)?;
         judge_image_encoding(conn, &handle.busy_flags, &db_name, bytes)?;
         crate::progress_dispatch::require_idle(conn)?;
         conn.deserialize(db_name.as_str(), rollback_image(bytes)?, read_only)?;
@@ -1780,15 +1780,15 @@ fn deserialize<'a>(
 /// writable load, a write version (header byte 18) above 2, which SQLite opens
 /// only read-only. Running out of memory in the scratch read says nothing
 /// about the image and keeps its own error.
-fn judge_image(bytes: &[u8], read_only: bool) -> Result<(), XqliteError> {
+fn judge_image(conn: &Connection, bytes: &[u8], read_only: bool) -> Result<(), XqliteError> {
     if !bytes.starts_with(b"SQLite format 3\0") {
         return Err(XqliteError::InvalidImage {
             reason: atoms::not_a_database(),
             code: ffi::SQLITE_NOTADB,
         });
     }
-    let mut scratch = Connection::open_in_memory()?;
-    explain_analyze::collect_scan_statistics(&scratch, false)?;
+    let mut scratch = connection::open(":memory:", rusqlite::OpenFlags::default())?;
+    crate::limits::set_opening(&scratch, Some(conn));
     scratch
         .deserialize("main", rollback_image(bytes)?, true)
         .and_then(|()| scratch.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(())))

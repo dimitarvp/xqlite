@@ -49,7 +49,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   work in SQL. Before, each returned `{:error, {:sql_input_error, _}}` with SQLite's
   text "no such function".
 
+- **The open option `:limits`.** `Xqlite.open/2` and `Xqlite.open_in_memory/1` take a
+  keyword list of limits, such as `limits: [expr_depth: 400]`, and set them as
+  `Xqlite.put_limit/3` does, before SQLite reads the file's schema. An entry that
+  `put_limit/3` refuses returns the same error, a category given twice returns
+  `{:error, {:invalid_option, %{reason: :duplicate_key}}}`, and no file is opened.
+
 ### Changed
+
+- **Breaking: every connection opens with four of SQLite's limits lowered.** SQLite
+  runs SQL with recursive C code on the stack of a VM thread, 320 KB by default, and SQL
+  that was deep enough ended the whole VM with a segmentation fault. A `UNION ALL` of 352
+  selects did it, a sum of 498 terms, or a `LIKE` pattern with 3421 wildcards in a
+  parameter. Such SQL now returns `{:error, {:sqlite_failure, %{code: 1}}}`. The limits:
+  - `:expr_depth`: 200, was 1000
+  - `:compound_select`: 120, was 500
+  - `:trigger_depth`: 100, was 1000
+  - `:like_pattern_length`: 2000 bytes, was 50_000
+
+  If your SQL needs more, raise the limit with the open option `:limits` or with
+  `Xqlite.put_limit/3`. A `DELETE` that cascades through 100 or more levels of rows in one
+  table returns that error too, until you open the connection with a higher limit, such as
+  `limits: [trigger_depth: 1000]`. A database file whose stored schema is past a limit
+  returns `{:error, {:cannot_execute_pragma, %{code: 11}}}` from `Xqlite.open/2` until the
+  option raises the limit. SQL that nests several deep shapes in each other can
+  still end the VM. The Known limitations guide says what each limit rejects, what a
+  raised limit risks and which VM flag helps.
+
+- **JSON nests 500 levels deep, no longer 1000.** The bundled SQLite is now built with
+  `SQLITE_JSON_MAX_DEPTH=500`, because no limit of a connection bounds the nesting and 1000
+  levels left no margin on that stack. For deeper JSON `json_valid` returns 0, and `json`,
+  `json_extract` and the others that read it return an error.
 
 - **Breaking: a double-quoted name that is no column is an error.** The bundled
   SQLite is now built with `SQLITE_DQS=0`. Before, `SELECT "nmae" FROM users`
@@ -93,7 +123,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `{:authorization_denied, code, message}` →
     `{:authorization_denied, %{code: code, message: message}}`
   - `{:cannot_execute_pragma, name, reason}` →
-    `{:cannot_execute_pragma, %{pragma: name, message: reason}}`
+    `{:cannot_execute_pragma, %{pragma: name, message: reason}}`, with SQLite's code in
+    `:code` when SQLite refused the PRAGMA
   - `{:cannot_open_database, path, code, message}` →
     `{:cannot_open_database, %{path: path, code: code, message: message}}`
   - `{:constraint_violation, kind, details}` →

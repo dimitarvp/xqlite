@@ -78,6 +78,12 @@ defmodule Xqlite do
                         type: {:in, [:none, :full, :incremental]},
                         default: :none,
                         doc: "Auto-vacuum mode. Must be set before creating any tables."
+                      ],
+                      limits: [
+                        type: {:list, {:tuple, [:atom, :integer]}},
+                        type_doc: "`t:keyword/0`",
+                        doc:
+                          "The limits to set, each a category and a value as `put_limit/3` takes them: `limits: [expr_depth: 400]`. They are set before the PRAGMAs above and before SQLite reads the file's schema. An entry `put_limit/3` refuses answers its error, a category given twice `:duplicate_key`, and no file is opened."
                       ]
                     )
 
@@ -217,7 +223,8 @@ defmodule Xqlite do
   binary whose bytes are not UTF-8, in the argument or in a `:db_name`).
 
   `:cannot_execute_pragma` carries in `:pragma` the name of the PRAGMA — the name alone,
-  never the statement built around it — and in `:message` why it could not run. A PRAGMA
+  never the statement built around it — in `:message` why it could not run, and in `:code`
+  SQLite's code, 11 for a schema it cannot read, when SQLite refused it. A PRAGMA
   that meets a lock answers `:database_busy` or `:database_locked` instead, as
   any statement does, so `open/2` applying its options, `Xqlite.Pragma.get/2`
   and `Xqlite.Pragma.put/3` wait for a busy database as the busy timeout or
@@ -355,7 +362,8 @@ defmodule Xqlite do
              }}
           | {:cannot_convert_atom_to_string, String.t()}
           | {:cannot_execute, String.t()}
-          | {:cannot_execute_pragma, %{pragma: String.t(), message: String.t()}}
+          | {:cannot_execute_pragma,
+             %{:pragma => String.t(), :message => String.t(), optional(:code) => integer()}}
           | {:cannot_open_database, %{path: String.t(), code: integer(), message: String.t()}}
           | {:cannot_restore, :read_only_connection}
           | {:column_name_not_utf8, %{column: non_neg_integer(), name: binary()}}
@@ -571,6 +579,18 @@ defmodule Xqlite do
   `{:error, {:database_busy, %{retry: :call}}}`, the file still in its old mode. Opened in
   the mode it has, as with `journal_mode: :delete`, the file needs no such wait.
 
+  ## Limits
+
+  SQLite compiles SQL with recursive code, on the small stack of a VM thread, and SQL
+  deep enough to overflow that stack ends the VM. So every open function lowers four of
+  SQLite's limits: `:expr_depth` to 200 (SQLite's own value is 1000), `:compound_select`
+  to 120 (500), `:trigger_depth` to 100 (1000) and `:like_pattern_length` to 2000 bytes
+  (50_000). SQL past one answers `{:error, {:sqlite_failure, %{code: 1}}}`.
+
+  A file whose stored schema is past one, such as a `CHECK` of 300 conditions, answers
+  `{:error, {:cannot_execute_pragma, %{code: 11}}}` until the option `:limits` raises it.
+  The Known limitations guide says what each limit rejects and what raising one risks.
+
   ## Options
 
   #{NimbleOptions.docs(@open_opts_schema)}
@@ -590,6 +610,7 @@ defmodule Xqlite do
         with :ok <- judge_path(path),
              {:ok, validated} <- validate_open_opts(opts),
              {:ok, conn} <- XqliteNIF.open(path),
+             :ok <- put_limits(conn, Keyword.get(validated, :limits, [])),
              :ok <- apply_pragmas(conn, validated) do
           {:ok, conn}
         end
@@ -613,6 +634,7 @@ defmodule Xqlite do
       result =
         with {:ok, validated} <- validate_open_opts(opts),
              {:ok, conn} <- XqliteNIF.open_in_memory(":memory:"),
+             :ok <- put_limits(conn, Keyword.get(validated, :limits, [])),
              :ok <- apply_pragmas(conn, validated) do
           {:ok, conn}
         end
@@ -793,11 +815,25 @@ defmodule Xqlite do
 
   defp check_open_values([], checked), do: {:ok, checked}
 
+  defp check_open_values([{:limits, limits} | rest], checked) do
+    with :ok <- judge_options(limits, Keyword.keys(limits)),
+         {:ok, judge} <- XqliteNIF.open_in_memory(":memory:"),
+         :ok <- put_limits(judge, limits),
+         :ok <- XqliteNIF.close(judge),
+         do: check_open_values(rest, [{:limits, limits} | checked])
+  end
+
   defp check_open_values([{key, value} | rest], checked) do
     case Xqlite.Pragma.check_value(key, value) do
       {:ok, sqlite_value} -> check_open_values(rest, [{key, sqlite_value} | checked])
       {:error, _reason} -> invalid_option(key, value, :invalid_value)
     end
+  end
+
+  defp put_limits(_conn, []), do: :ok
+
+  defp put_limits(conn, [{category, value} | rest]) do
+    with {:ok, _in_force} <- put_limit(conn, category, value), do: put_limits(conn, rest)
   end
 
   @doc false
@@ -3742,6 +3778,9 @@ defmodule Xqlite do
   `:worker_threads`, `:parser_depth`, `:schema`, `:trigger_steps` and `:ctes`.
   Any other atom answers `{:error, {:invalid_limit_category, category}}`; a
   term that is no atom raises `FunctionClauseError`.
+
+  A connection opens with `:expr_depth` 200, `:compound_select` 120, `:trigger_depth` 100
+  and `:like_pattern_length` 2000, unless the open option `:limits` set another value.
   """
   @spec get_limit(conn(), atom()) :: {:ok, non_neg_integer()} | error()
   def get_limit(conn, category) when is_atom(category), do: XqliteNIF.get_limit(conn, category)
@@ -3754,6 +3793,9 @@ defmodule Xqlite do
   `0..2_147_483_647` answers `{:error, {:invalid_limit_value, %{category:
   category, value: value}}}` before the category is looked at; a term of the
   wrong kind raises `FunctionClauseError`.
+
+  Raising one of the four limits whose opening values `get_limit/2` gives lets deep SQL end
+  the VM: do it for SQL you know, or with larger stacks, as the Known limitations guide says.
 
   `:length` bounds every TEXT or BLOB parameter a function binds
   (`:value_too_large`) and every value SQLite reads or builds (`:too_big`).

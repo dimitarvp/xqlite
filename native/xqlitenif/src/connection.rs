@@ -17,7 +17,7 @@ use crate::update_hook;
 use crate::util::encode_text;
 use crate::wal_hook::{self, WalDispatch};
 use rusqlite::ffi;
-use rusqlite::{Connection, Error as RusqliteError};
+use rusqlite::{Connection, Error as RusqliteError, OpenFlags};
 use rustler::{Encoder, Env, Resource, ResourceArc, Term, resource_impl, types::map::map_new};
 use std::collections::{HashMap, HashSet};
 use std::mem::ManuallyDrop;
@@ -395,12 +395,19 @@ impl Encoder for XqliteQueryResult<'_> {
     }
 }
 
+pub(crate) fn open(path: &str, flags: OpenFlags) -> rusqlite::Result<Connection> {
+    let conn = Connection::open_with_flags(path, flags)?;
+    collect_scan_statistics(&conn, false)?;
+    crate::limits::set_opening(&conn, None);
+    Ok(conn)
+}
+
 pub(crate) fn handle_open_result(
     open_result: Result<Connection, RusqliteError>,
     path: String,
     read_only: bool,
 ) -> Result<ResourceArc<XqliteConn>, XqliteError> {
-    match open_result.and_then(|conn| collect_scan_statistics(&conn, false).map(|()| conn)) {
+    match open_result {
         Ok(conn) => {
             release::KEEP_LOADED.get_or_init(|| ResourceArc::new(XqliteCancelToken::new()));
 

@@ -49,6 +49,7 @@ pub(crate) fn restore_from(
         | OpenFlags::SQLITE_OPEN_NO_MUTEX
         | OpenFlags::SQLITE_OPEN_URI;
     let src = open_file(src_path, flags)?;
+    crate::limits::set_opening(&src, Some(conn));
     let pages: i64 = src.query_row("PRAGMA page_count", [], |row| row.get(0))?;
     if pages == 0 {
         return Err(XqliteError::NoPages);
@@ -64,7 +65,7 @@ pub(crate) fn restore_from(
 /// in-memory name, which it opens as a new empty database — with
 /// `SQLITE_CANTOPEN`.
 fn open_file(path: &str, flags: OpenFlags) -> Result<Connection, XqliteError> {
-    let conn = Connection::open_with_flags(path, flags).map_err(|err| match err {
+    let conn = crate::connection::open(path, flags).map_err(|err| match err {
         rusqlite::Error::SqliteFailure(ffi_err, message) => XqliteError::CannotOpenDatabase {
             path: path.to_string(),
             code: ffi_err.extended_code.get(),
@@ -73,7 +74,6 @@ fn open_file(path: &str, flags: OpenFlags) -> Result<Connection, XqliteError> {
         other => XqliteError::from(other),
     })?;
     conn.busy_timeout(Duration::ZERO)?;
-    crate::explain_analyze::collect_scan_statistics(&conn, false)?;
     if conn.path().is_none_or(str::is_empty) {
         return Err(XqliteError::CannotOpenDatabase {
             path: path.to_string(),

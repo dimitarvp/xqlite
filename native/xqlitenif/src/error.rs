@@ -393,6 +393,7 @@ pub(crate) enum XqliteError {
     CannotExecute(String),
     CannotExecutePragma {
         pragma: String,
+        code: Option<i32>,
         reason: String,
     },
     DatabaseBusy {
@@ -668,7 +669,7 @@ impl Display for XqliteError {
             XqliteError::CannotExecute(reason) => {
                 write!(f, "Cannot execute query/statement: {reason}")
             }
-            XqliteError::CannotExecutePragma { pragma, reason } => {
+            XqliteError::CannotExecutePragma { pragma, reason, .. } => {
                 write!(f, "Cannot execute PRAGMA '{pragma}': {reason}")
             }
             XqliteError::DatabaseBusy { message, .. } => write!(f, "Database busy: {message}"),
@@ -948,10 +949,18 @@ impl Encoder for XqliteError {
             XqliteError::CannotExecute(reason) => {
                 (atoms::cannot_execute(), reason).encode(env)
             }
-            XqliteError::CannotExecutePragma { pragma, reason } => {
+            XqliteError::CannotExecutePragma {
+                pragma,
+                code,
+                reason,
+            } => {
                 let map = map_new(env)
                     .map_put(atoms::pragma(), pragma)
-                    .and_then(|map| map.map_put(atoms::message(), reason));
+                    .and_then(|map| map.map_put(atoms::message(), reason))
+                    .and_then(|map| match code {
+                        Some(code) => map.map_put(atoms::code(), code),
+                        None => Ok(map),
+                    });
                 tagged_map(env, atoms::cannot_execute_pragma(), map)
             }
             XqliteError::DatabaseBusy {
@@ -1393,16 +1402,13 @@ impl Encoder for XqliteError {
 
 impl RefUnwindSafe for XqliteError {}
 
-/// True when a rusqlite error is a SQLITE_AUTH (authorizer) denial. Lets
-/// callers that would otherwise flatten errors into a generic variant (e.g.
-/// the PRAGMA layer) surface the dedicated `AuthorizationDenied` instead.
-pub(crate) fn is_sqlite_auth(err: &RusqliteError) -> bool {
+pub(crate) fn primary_code(err: &RusqliteError) -> Option<i32> {
     let extended_code = match err {
         RusqliteError::SqliteFailure(ffi_err, _) => ffi_err.extended_code,
         RusqliteError::SqlInputError { error, .. } => error.extended_code,
-        _ => return false,
+        _ => return None,
     };
-    (extended_code.get() & 0xFF) == ffi::SQLITE_AUTH
+    Some(extended_code.get() & 0xFF)
 }
 
 /// True for an error SQLite itself answered, other than a busy, a table lock or a cancel.
@@ -1421,14 +1427,6 @@ pub(crate) fn is_sqlite_answer(error: &XqliteError) -> bool {
             | XqliteError::SqliteFailure { .. }
             | XqliteError::SqlInputError { .. }
     )
-}
-
-/// rusqlite makes `SqlInputError` for code 1 only, so `sqlite_error` sees every busy and locked.
-pub(crate) fn is_sqlite_busy_or_locked(err: &RusqliteError) -> bool {
-    let primary_code = err
-        .sqlite_error()
-        .map(|error| error.extended_code.get() & 0xFF);
-    matches!(primary_code, Some(ffi::SQLITE_BUSY | ffi::SQLITE_LOCKED))
 }
 
 /// True when SQLite answered a misuse of the C API. The bind path asks,

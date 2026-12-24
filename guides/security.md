@@ -270,6 +270,14 @@ handle; the teardown runs under the connection mutex, on xqlite's release
 thread or in the call that holds it, failures are logged rather than
 unwrapped, and nothing in the drop path calls an operation that can panic.
 
+Neither layer covers a C stack that overflows, which ends the VM. SQL you did not
+write can do that by its depth, and so can the views and triggers of a database file
+you did not create. Every connection opens with limits that stop each kind of depth
+alone, but not several nested in each other. The authorizer does not help: it judges
+what a statement does, not how deep it is. For such SQL and such files, start the VM
+with `+sssdio 4096` and leave the limits as they are; the
+[Known limitations](known_limitations.md#limits) guide has the details.
+
 ## Defense in depth: API_ARMOR
 
 xqlite's raw FFI paths — the code in the stream, statement, and blob

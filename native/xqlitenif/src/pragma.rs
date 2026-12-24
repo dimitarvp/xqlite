@@ -2,7 +2,7 @@ use crate::atoms;
 use crate::error::{self, XqliteError};
 use crate::util::{encode_val, format_term_for_pragma};
 use rusqlite::types::Value;
-use rusqlite::{Connection, Error as RusqliteError};
+use rusqlite::{Connection, Error as RusqliteError, ffi};
 use rustler::{Encoder, Env, Term};
 
 /// A PRAGMA name is written into the statement, so it is read as bytes and
@@ -25,13 +25,13 @@ fn invalid_name(name: &[u8]) -> XqliteError {
 // A lock is the caller's to wait for, and an authorizer's denial carries its own variant:
 // both keep the error their code makes, never `CannotExecutePragma`'s message text.
 fn pragma_exec_error(pragma: String, err: RusqliteError) -> XqliteError {
-    if error::is_sqlite_auth(&err) || error::is_sqlite_busy_or_locked(&err) {
-        XqliteError::from(err)
-    } else {
-        XqliteError::CannotExecutePragma {
+    match error::primary_code(&err) {
+        Some(ffi::SQLITE_AUTH | ffi::SQLITE_BUSY | ffi::SQLITE_LOCKED) => err.into(),
+        code => XqliteError::CannotExecutePragma {
             pragma,
+            code,
             reason: err.to_string(),
-        }
+        },
     }
 }
 

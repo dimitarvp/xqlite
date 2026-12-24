@@ -26,7 +26,7 @@ defmodule Xqlite.OptionListLawTest do
           deserialize: [:read_only],
           backup_with_progress: [:cancel_tokens, :db_name, :pages_per_step, :tag],
           open_in_memory:
-            ~w(auto_vacuum busy_timeout cache_size foreign_keys journal_mode mmap_size
+            ~w(auto_vacuum busy_timeout cache_size foreign_keys journal_mode limits mmap_size
                synchronous temp_store wal_autocheckpoint)a,
           set_busy_policy: [:max_elapsed_ms, :max_retries, :sleep_ms],
           register_busy_observer: [:tag],
@@ -80,6 +80,8 @@ defmodule Xqlite.OptionListLawTest do
     {:load_extension, :entry_point, nil},
     {:load_extension, :entry_point, 1},
     {:deserialize, :read_only, "yes"},
+    {:open_in_memory, :limits, :expr_depth},
+    {:open_in_memory, :limits, [expr_depth: "400"]},
     {:backup_with_progress, :db_name, 1},
     {:backup_with_progress, :tag, "x"},
     {:register_busy_observer, :tag, "x"},
@@ -189,7 +191,14 @@ defmodule Xqlite.OptionListLawTest do
       end)
 
     bridge = map(member_of(@bridge_faults), fn {opts, ex} -> {:bridge, opts, ex} end)
-    one_of([numbers, typed, bridge])
+
+    limits =
+      gen all(category <- atom(:alphanumeric), first <- integer(), second <- integer()) do
+        twice = %{key: category, value: second, reason: :duplicate_key}
+        {:open_in_memory, [limits: [{category, first}, {category, second}]], twice}
+      end
+
+    one_of([numbers, typed, bridge, limits])
   end
 
   defp call(:open_in_memory, _conn, opts), do: Xqlite.open_in_memory(opts)

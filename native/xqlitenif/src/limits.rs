@@ -14,6 +14,20 @@ use std::os::raw::c_int;
 // rather than something SQLite clamps.
 const MAX_LIMIT_VALUE: i64 = c_int::MAX as i64;
 
+pub(crate) fn set_opening(conn: &Connection, caller: Option<&Connection>) {
+    // SQLite recurses in C to these depths; a dirty I/O thread has a stack of 320 KB.
+    for (id, lowered) in [
+        (ffi::SQLITE_LIMIT_EXPR_DEPTH, 200),
+        (ffi::SQLITE_LIMIT_COMPOUND_SELECT, 120),
+        (ffi::SQLITE_LIMIT_TRIGGER_DEPTH, 100),
+        (ffi::SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 2000),
+    ] {
+        let value = caller.map_or(lowered, |caller| in_force(caller, id));
+        // SAFETY: the calling function has just made `conn`; no other thread can reach it.
+        unsafe { ffi::sqlite3_limit(conn.handle(), id, value) };
+    }
+}
+
 /// Callers must hold the connection Mutex.
 pub(crate) fn read(conn: &Connection, category: Atom) -> Result<c_int, XqliteError> {
     let id = category_id(category)?;
@@ -43,7 +57,7 @@ pub(crate) fn write(
 }
 
 fn in_force(conn: &Connection, id: c_int) -> c_int {
-    // SAFETY: `read` and `write` are the callers and run under the connection
+    // SAFETY: `read`, `write` and `lower` are the callers and run under the connection
     // Mutex their own callers hold; `handle()` is the live `sqlite3*` it guards.
     unsafe { ffi::sqlite3_limit(conn.handle(), id, -1) }
 }

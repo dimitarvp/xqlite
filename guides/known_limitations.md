@@ -318,6 +318,58 @@ inside, write it again once the transaction has ended.
 
 ## Limits
 
+- **SQL that is deep enough can end the VM, so every connection opens with four
+  limits lowered.** SQLite compiles and runs SQL with recursive C code and assumes a
+  stack of a megabyte or more. The VM's dirty I/O threads, where xqlite runs SQLite,
+  have 320 KB by default. SQL that overflows that stack ends the whole VM: no error
+  comes back and no supervisor can help. The limits a connection opens with:
+
+  | Limit | xqlite | SQLite | The smallest SQL it rejects |
+  |---|---|---|---|
+  | `:expr_depth` | 200 | 1000 | a sum of 201 terms; 200 conditions joined with `OR` or `AND`; 200 nested function calls; 201 generated columns that each read the one before; a `count(*)` over a view of 200 `VALUES` rows |
+  | `:compound_select` | 120 | 500 | 121 selects joined with `UNION`, `UNION ALL`, `EXCEPT` or `INTERSECT` |
+  | `:trigger_depth` | 100 | 1000 | an `INSERT` that sets off a chain of 101 triggers |
+  | `:like_pattern_length` | 2000 | 50000 | a `LIKE` or `GLOB` pattern of 2001 bytes, in the SQL or in a parameter |
+
+  Past a limit the answer is `{:error, {:sqlite_failure, %{code: 1, extended_code: 1,
+  message: _}}}`, and the connection stays usable. `:trigger_depth` also counts rows: a
+  `DELETE` that cascades through 100 or more levels of rows in a table that refers to
+  itself, such as a deep tree of comments, answers the same error until you open the
+  connection with a higher limit, such as `limits: [trigger_depth: 1000]`. `IN` lists and
+  the `VALUES` rows of an `INSERT` are not affected. JSON nests 500 levels deep instead of SQLite's 1000, and no
+  option changes that.
+
+- **Shapes nested in each other can still end the VM, until a later release runs SQLite
+  on a larger stack.** Each limit counts one kind of depth, but the stack a statement
+  needs grows with their product. In our tests three chained CTEs with a sum of 190 terms
+  in each still ended the VM, and so did four with a `UNION ALL` of 110 selects in each.
+  If you run SQL or open database files that you did not write, start the VM with larger
+  stacks for these threads: `+sssdio 4096` in `vm.args`, or `elixir --erl "+sssdio 4096"`.
+  That is 32 MB of address space for each of the 10 threads. With the limits above it held
+  everything we tried, which is not every combination there is.
+
+- **A raised limit brings the risk back.** Set a limit with the option `:limits` of
+  `Xqlite.open/2` and `Xqlite.open_in_memory/1`, as in `limits: [expr_depth: 400]`, or
+  later with `Xqlite.put_limit/3`. On our test machine, with SQLite's own limits and the
+  VM's default stacks, each of these ended the VM: a `UNION ALL` of 352 selects, a sum of
+  498 terms, 453 nested function calls, 924 `OR` conditions, 231 such generated columns,
+  204 tables linked by triggers, and a `LIKE` pattern with 3421 wildcards, where only the
+  parameter is long. The numbers differ between builds. `+sssdio 1024` held each of them
+  alone. A cascade through the rows of one table does not use up the stack, so a higher
+  `:trigger_depth` is safe unless 200 or more tables are linked by triggers or cascading
+  keys.
+
+- **A database file with a deeper stored definition needs the option `:limits`.** SQLite
+  reads the definitions in a file under the same limits. One `CHECK` of 200 conditions, or
+  one view of 121 selects, makes `Xqlite.open/2` answer
+  `{:error, {:cannot_execute_pragma, %{code: 11, pragma: "auto_vacuum", message: _}}}`,
+  where 11 is SQLite's code for a malformed schema. If the file is not damaged, it opens
+  with the limit raised. `Xqlite.open_readonly/1` opens it, and every statement
+  that reads a table answers code 11 until `Xqlite.put_limit/3` raises the limit; an
+  `ATTACH` of such a file answers the same. `Xqlite.deserialize/4` and `Xqlite.restore/3`
+  read their source under the limits of your connection. They reject such an image or file
+  with code 11, and replace nothing, until you raise the limit there.
+
 - A `:sql_length` limit below 71 bytes, SQLite's own schema-table
   definition, or below the longest `CREATE` text of the connection's
   schemas, makes any statement that needs the schema answer SQLite's own
