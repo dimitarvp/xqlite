@@ -317,7 +317,7 @@ pub(crate) struct DatabaseInfo {
 #[derive(Debug, Clone, NifStruct)]
 #[module = "Xqlite.Schema.SchemaObjectInfo"]
 pub(crate) struct SchemaObjectInfo {
-    pub schema: String,
+    pub db_name: String,
     pub name: String,
     pub object_type: Atom,
     pub column_count: i64,
@@ -494,7 +494,7 @@ fn int_flag_to_bool(val: i64, context: &str, name: &str) -> Result<bool, XqliteE
 
 #[derive(Debug)]
 struct TempObjectInfo {
-    schema: String,
+    db_name: String,
     name: String,
     obj_type_atom: Result<Atom, String>,
     column_count: i64,
@@ -556,32 +556,32 @@ pub(crate) fn databases(conn: &Connection) -> Result<Vec<DatabaseInfo>, XqliteEr
     Ok(db_infos)
 }
 
-/// The transaction state of the schema `name` names, found by SQLite's own
-/// lookup, the one every C call that takes a schema name makes: `temp` is known
+/// The transaction state of the database `name` names, found by SQLite's own
+/// lookup, the one every C call that takes a database name makes: `temp` is known
 /// before its first use and ASCII case is folded. No SQL runs, so no authorizer
 /// can deny it. `""` is rejected first, because SQLite reads it as every
 /// database.
-pub(crate) fn require_schema(conn: &Connection, name: &str) -> Result<c_int, XqliteError> {
+pub(crate) fn require_db_name(conn: &Connection, name: &str) -> Result<c_int, XqliteError> {
     if name.is_empty() {
-        return Err(XqliteError::InvalidSchemaName(name.to_string()));
+        return Err(XqliteError::InvalidDbName(name.to_string()));
     }
     let c_name = CString::new(name).map_err(|_| XqliteError::NulErrorInString)?;
     // SAFETY: the caller holds the connection Mutex for the whole call, so
     // `handle()` is the live `sqlite3*` and no other thread is inside a call on
     // it; `c_name` is NUL-terminated and outlives the call.
     match unsafe { ffi::sqlite3_txn_state(conn.handle(), c_name.as_ptr()) } {
-        state if state < 0 => Err(XqliteError::NoSuchSchema(name.to_string())),
+        state if state < 0 => Err(XqliteError::NoSuchDatabase(name.to_string())),
         state => Ok(state),
     }
 }
 
 pub(crate) fn list_objects(
     conn: &Connection,
-    schema: Option<&str>,
+    db_name: Option<&str>,
 ) -> Result<Vec<SchemaObjectInfo>, XqliteError> {
-    let sql = match schema {
+    let sql = match db_name {
         Some(name) => {
-            require_schema(conn, name)?;
+            require_db_name(conn, name)?;
             format!("PRAGMA {}.table_list;", quote_identifier(name)?)
         }
         None => "PRAGMA table_list;".to_string(),
@@ -591,7 +591,7 @@ pub(crate) fn list_objects(
     let temp_results: Vec<Result<TempObjectInfo, rusqlite::Error>> = stmt
         .query_map([], |row| {
             Ok(TempObjectInfo {
-                schema: row.get(0)?,
+                db_name: row.get(0)?,
                 name: row.get(1)?,
                 obj_type_atom: object_type_to_atom(&row.get::<_, String>(2)?)
                     .map_err(|s| s.to_string()),
@@ -610,17 +610,17 @@ pub(crate) fn list_objects(
                     XqliteError::SchemaParsingError {
                         context: format!(
                             "Parsing object type for '{}'.'{}'",
-                            temp_info.schema, temp_info.name
+                            temp_info.db_name, temp_info.name
                         ),
                         unexpected_value: unexpected_val,
                     }
                 })?;
-                let obj_desc = format!("object '{}'.'{}'", temp_info.schema, temp_info.name);
+                let obj_desc = format!("object '{}'.'{}'", temp_info.db_name, temp_info.name);
                 let is_without_rowid = int_flag_to_bool(temp_info.wr_flag, "wr", &obj_desc)?;
                 let is_strict = int_flag_to_bool(temp_info.strict_flag, "strict", &obj_desc)?;
 
                 final_objects.push(SchemaObjectInfo {
-                    schema: temp_info.schema,
+                    db_name: temp_info.db_name,
                     name: temp_info.name,
                     object_type: atom,
                     column_count: temp_info.column_count,

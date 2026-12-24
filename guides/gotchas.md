@@ -616,7 +616,7 @@ that call about one microsecond. Two hooks can send a great many:
 
 With no subscriber, a hook costs nothing that was measured. So unregister a
 subscriber you no longer need, and leave `:every_n` at its default of 1000
-or higher unless you need every tick.
+or higher unless you need a message for every tick.
 
 ### Give each process its own connection — a shared handle serializes
 

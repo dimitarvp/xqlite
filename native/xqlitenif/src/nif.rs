@@ -138,7 +138,7 @@ fn execute_batch(
 }
 
 /// The batch's `BEGIN IMMEDIATE` takes the write lock of every attached database, not only
-/// main's. A schema `deserialize/4` loaded read-only counts as writable here, since
+/// main's. A database `deserialize/4` loaded read-only counts as writable here, since
 /// `sqlite3_db_readonly` answers 0 for it: it takes the batch, answering `SQLITE_READONLY`
 /// when SQLite refuses the write and `StatementMidRun` beside a running statement.
 #[rustler::nif(schedule = "DirtyIo")]
@@ -293,10 +293,10 @@ fn put_limit(
 fn txn_state<'a>(
     env: Env<'a>,
     handle: ResourceArc<XqliteConn>,
-    schema: NameOrAll,
+    db_name: NameOrAll,
 ) -> Result<Term<'a>, XqliteError> {
-    let state = connection::with_conn(&handle, |conn| match schema.as_deref() {
-        Some(name) => crate::schema::require_schema(conn, name),
+    let state = connection::with_conn(&handle, |conn| match db_name.as_deref() {
+        Some(name) => crate::schema::require_db_name(conn, name),
         // SAFETY: with_conn holds the connection Mutex, so `handle()` is the
         // live `sqlite3*`; a NULL name asks for the highest state over every
         // attached database.
@@ -458,7 +458,7 @@ fn wal_checkpoint<'a>(
     env: Env<'a>,
     handle: ResourceArc<XqliteConn>,
     mode: rustler::Atom,
-    schema: TextArg,
+    db_name: TextArg,
 ) -> Result<Term<'a>, XqliteError> {
     let mode_int = match () {
         _ if mode == atoms::passive() => ffi::SQLITE_CHECKPOINT_PASSIVE,
@@ -469,21 +469,21 @@ fn wal_checkpoint<'a>(
     };
 
     connection::with_conn(&handle, |conn| {
-        crate::schema::require_schema(conn, &schema)?;
-        let c_schema = std::ffi::CString::new(schema.as_str())
+        crate::schema::require_db_name(conn, &db_name)?;
+        let c_db_name = std::ffi::CString::new(db_name.as_str())
             .map_err(|_| XqliteError::NulErrorInString)?;
         // SAFETY: with_conn holds the connection Mutex. db handle is
         // valid for the duration of the closure. zDb is a valid
         // NUL-terminated string whose lifetime spans the FFI call.
         unsafe {
             let db = conn.handle();
-            let mut log_pages: std::os::raw::c_int = 0;
+            let mut wal_pages: std::os::raw::c_int = 0;
             let mut ckpt_pages: std::os::raw::c_int = 0;
             let rc = ffi::sqlite3_wal_checkpoint_v2(
                 db,
-                c_schema.as_ptr(),
+                c_db_name.as_ptr(),
                 mode_int,
-                &mut log_pages,
+                &mut wal_pages,
                 &mut ckpt_pages,
             );
 
@@ -491,12 +491,12 @@ fn wal_checkpoint<'a>(
             // not checkpoint: one not in WAL mode as this connection sees it
             // (SQLITE_OK), or one whose checkpoint lock another connection
             // holds (SQLITE_BUSY).
-            let counts_unwritten = log_pages == -1 && ckpt_pages == -1;
+            let counts_unwritten = wal_pages == -1 && ckpt_pages == -1;
 
             match rc {
                 ffi::SQLITE_OK if counts_unwritten => Err(XqliteError::NotInWalMode),
                 ffi::SQLITE_OK | ffi::SQLITE_BUSY if !counts_unwritten => map_new(env)
-                    .map_put(atoms::log_pages(), log_pages as i64)
+                    .map_put(atoms::wal_pages(), wal_pages as i64)
                     .and_then(|map| {
                         map.map_put(atoms::checkpointed_pages(), ckpt_pages as i64)
                     })
@@ -757,10 +757,10 @@ fn schema_databases(
 #[rustler::nif(schedule = "DirtyIo")]
 fn schema_list_objects(
     handle: ResourceArc<XqliteConn>,
-    schema: NameOrAll,
+    db_name: NameOrAll,
 ) -> Result<Vec<SchemaObjectInfo>, XqliteError> {
     connection::with_conn(&handle, |conn| {
-        crate::schema::list_objects(conn, schema.as_deref())
+        crate::schema::list_objects(conn, db_name.as_deref())
     })
 }
 
@@ -815,7 +815,7 @@ fn strict_rebuild<'a>(
     env: Env<'a>,
     handle: ResourceArc<XqliteConn>,
     statements: Term<'a>,
-    schema: TextArg,
+    db_name: TextArg,
     table: TextArg,
     schema_version: i64,
     stored_texts: Term<'a>,
@@ -824,7 +824,7 @@ fn strict_rebuild<'a>(
         let statements = query::text_list(statements)?;
         let stored = query::text_list(stored_texts)?;
         connection::with_conn(&handle, |conn| {
-            query::strict_rebuild(conn, &statements, &schema, &table, schema_version, &stored)
+            query::strict_rebuild(conn, &statements, &db_name, &table, schema_version, &stored)
         })
     });
     singular_ok_or_error_tuple(env, result)
@@ -1636,8 +1636,12 @@ fn register_progress_hook(
 
     let result = connection::with_conn(&handle, |_conn| {
         let subscriber = HookSubscriber { pid, tag };
-        let ticks = crate::progress_dispatch::TickSubscriber::new(subscriber, every_n);
-        Ok(handle.progress_dispatch.ticks.register(ticks))
+        let progress_subscriber =
+            crate::progress_dispatch::ProgressSubscriber::new(subscriber, every_n);
+        Ok(handle
+            .progress_dispatch
+            .subscribers
+            .register(progress_subscriber))
     });
 
     match result {
@@ -1656,7 +1660,7 @@ fn unregister_progress_hook(
         // Idempotent — true if removed, false if no matching id; both
         // are :ok at the API layer (the user shouldn't have to track
         // whether a particular handle is still live).
-        let _ = handle.progress_dispatch.ticks.unregister(id);
+        let _ = handle.progress_dispatch.subscribers.unregister(id);
         Ok(())
     });
     singular_ok_or_error_tuple(env, result)
@@ -1666,26 +1670,26 @@ fn unregister_progress_hook(
 fn serialize<'a>(
     env: Env<'a>,
     handle: ResourceArc<XqliteConn>,
-    schema: TextArg,
+    db_name: TextArg,
 ) -> Result<rustler::Binary<'a>, XqliteError> {
     connection::with_conn(&handle, |conn| {
-        if crate::schema::require_schema(conn, &schema)? == ffi::SQLITE_TXN_WRITE {
+        if crate::schema::require_db_name(conn, &db_name)? == ffi::SQLITE_TXN_WRITE {
             return Err(XqliteError::TransactionInProgress);
         }
-        // Only the unused temp schema has no B-tree yet; the page_count read would create it.
-        conn.is_readonly(schema.as_str())
+        // Only the unused temp database has no B-tree yet; the page_count read would create it.
+        conn.is_readonly(db_name.as_str())
             .map_err(|_no_btree| XqliteError::NoPages)?;
-        let c_schema = std::ffi::CString::new(schema.as_str())
+        let c_db_name = std::ffi::CString::new(db_name.as_str())
             .map_err(|_| XqliteError::NulErrorInString)?;
         let image = handle.busy_flags.own_read(|| {
             let pages: i64 =
-                conn.pragma_query_value(Some(schema.as_str()), "page_count", |row| {
+                conn.pragma_query_value(Some(db_name.as_str()), "page_count", |row| {
                     row.get(0)
                 })?;
             let mut size = 0;
             // SAFETY: with_conn holds the Mutex, so `handle()` is the live `sqlite3*`.
             let mut image_with = |flags| unsafe {
-                ffi::sqlite3_serialize(conn.handle(), c_schema.as_ptr(), &mut size, flags)
+                ffi::sqlite3_serialize(conn.handle(), c_db_name.as_ptr(), &mut size, flags)
             };
             let shared = image_with(ffi::SQLITE_SERIALIZE_NOCOPY);
             let copied = if shared.is_null() {
@@ -1714,8 +1718,8 @@ fn serialize<'a>(
 
 /// What a NULL from `sqlite3_serialize` means. With no code SQLite ran out of
 /// memory or could not read a page; SQLite's own code, fresh after xqlite's `page_count` read,
-/// names the cause SQLite recorded, and no code with no pages is a schema with
-/// none to copy, such as an empty database whose first page SQLite cannot write.
+/// names the cause SQLite recorded, and no code with no pages is a database with
+/// none to copy, such as an empty one whose first page SQLite cannot write.
 fn serialize_failure(conn: &Connection, pages: i64) -> XqliteError {
     // SAFETY: the caller holds the connection Mutex, so `handle()` is the live
     // `sqlite3*` and no other call runs on it.
@@ -1735,20 +1739,20 @@ fn serialize_failure(conn: &Connection, pages: i64) -> XqliteError {
 fn deserialize<'a>(
     env: Env<'a>,
     handle: ResourceArc<XqliteConn>,
-    schema: TextArg,
+    db_name: TextArg,
     data: rustler::Binary<'a>,
     read_only: bool,
 ) -> Term<'a> {
     let result = connection::with_conn_mut(&handle, |conn| {
-        crate::schema::require_schema(conn, &schema)?;
-        if schema.eq_ignore_ascii_case("temp") {
-            return Err(XqliteError::InvalidSchemaName(schema.to_string()));
+        crate::schema::require_db_name(conn, &db_name)?;
+        if db_name.eq_ignore_ascii_case("temp") {
+            return Err(XqliteError::InvalidDbName(db_name.to_string()));
         }
         let bytes = data.as_slice();
         judge_image(bytes, read_only)?;
-        judge_image_encoding(conn, &handle.busy_flags, &schema, bytes)?;
+        judge_image_encoding(conn, &handle.busy_flags, &db_name, bytes)?;
         crate::progress_dispatch::require_idle(conn)?;
-        conn.deserialize(schema.as_str(), rollback_image(bytes)?, read_only)?;
+        conn.deserialize(db_name.as_str(), rollback_image(bytes)?, read_only)?;
         // SAFETY: with_conn_mut holds the Mutex, so `handle()` is the live `sqlite3*`.
         let swap_sql_length = |value| unsafe {
             ffi::sqlite3_limit(conn.handle(), ffi::SQLITE_LIMIT_SQL_LENGTH, value)
@@ -1812,15 +1816,15 @@ fn judge_image(bytes: &[u8], read_only: bool) -> Result<(), XqliteError> {
 }
 
 /// Rejects an image whose text encoding, header bytes 56 to 59, is not the
-/// connection's. SQLite checks an attached schema against it, and a loaded
-/// `main` resets it while the connection's other schemas keep theirs, so
+/// connection's. SQLite checks an attached database against it, and a loaded
+/// `main` resets it while the connection's other databases keep theirs, so
 /// `main` takes only a UTF-8 image on a UTF-8 connection, the one pairing
 /// that loads safely on every connection. A zero field, which SQLite leaves
 /// unchecked, counts as the UTF-8 the scratch read checked the image in.
 fn judge_image_encoding(
     conn: &Connection,
     flags: &busy_handler::BusySlotFlags,
-    schema: &str,
+    db_name: &str,
     bytes: &[u8],
 ) -> Result<(), XqliteError> {
     let field = bytes
@@ -1835,7 +1839,7 @@ fn judge_image_encoding(
     };
     let connection: String =
         flags.own_read(|| conn.pragma_query_value(None, "encoding", |row| row.get(0)))?;
-    let main = schema.eq_ignore_ascii_case("main");
+    let main = db_name.eq_ignore_ascii_case("main");
     match image == Some(connection.as_str()) && (!main || connection == "UTF-8") {
         true => Ok(()),
         false => Err(XqliteError::InvalidImage {
@@ -1914,13 +1918,13 @@ fn load_extension<'a>(
 fn backup<'a>(
     env: Env<'a>,
     handle: ResourceArc<XqliteConn>,
-    schema: TextArg,
+    db_name: TextArg,
     dest_path: TextArg,
 ) -> Term<'a> {
     let result = connection::with_conn(&handle, |conn| {
-        crate::schema::require_schema(conn, &schema)?;
+        crate::schema::require_db_name(conn, &db_name)?;
         let pages = crate::backup::ALL_PAGES;
-        crate::backup::backup_to(conn, &schema, &dest_path, pages, &[], |_, _| ())
+        crate::backup::backup_to(conn, &db_name, &dest_path, pages, &[], |_, _| ())
     });
     singular_ok_or_error_tuple(env, result)
 }
@@ -1929,12 +1933,12 @@ fn backup<'a>(
 fn restore<'a>(
     env: Env<'a>,
     handle: ResourceArc<XqliteConn>,
-    schema: TextArg,
+    db_name: TextArg,
     src_path: TextArg,
 ) -> Term<'a> {
     let result = connection::with_conn_mut(&handle, |conn| {
-        crate::schema::require_schema(conn, &schema)?;
-        crate::backup::restore_from(conn, &schema, &src_path, handle.read_only)
+        crate::schema::require_db_name(conn, &db_name)?;
+        crate::backup::restore_from(conn, &db_name, &src_path, handle.read_only)
     });
     singular_ok_or_error_tuple(env, result)
 }
@@ -1943,7 +1947,7 @@ fn restore<'a>(
 fn backup_with_progress<'a>(
     env: Env<'a>,
     handle: ResourceArc<XqliteConn>,
-    schema: TextArg,
+    db_name: TextArg,
     dest_path: TextArg,
     pid: rustler::types::LocalPid,
     pages_per_step: i32,
@@ -1967,7 +1971,7 @@ fn backup_with_progress<'a>(
     }
 
     let result = connection::with_conn(&handle, |conn| {
-        crate::schema::require_schema(conn, &schema)?;
+        crate::schema::require_db_name(conn, &db_name)?;
         let send = |counts, status: &[u8]| {
             // SAFETY: a NULL caller_env inside this DirtyIo NIF, the case "Sending from a
             // callback" in hook_util's module doc covers; all data is copied into msg_env.
@@ -1975,7 +1979,7 @@ fn backup_with_progress<'a>(
         };
         crate::backup::backup_to(
             conn,
-            &schema,
+            &db_name,
             &dest_path,
             pages_per_step,
             &cancel_flags,
@@ -2210,13 +2214,13 @@ fn changeset_concat<'a>(
 fn blob_open<'a>(
     env: Env<'a>,
     handle: ResourceArc<XqliteConn>,
-    db: TextArg,
+    db_name: TextArg,
     table: TextArg,
     column: TextArg,
     row_id: i64,
     read_only: bool,
 ) -> Term<'a> {
-    match blob::open(&handle, &db, &table, &column, row_id, read_only) {
+    match blob::open(&handle, &db_name, &table, &column, row_id, read_only) {
         Ok(resource) => (ok(), resource).encode(env),
         Err(err) => (error(), err).encode(env),
     }

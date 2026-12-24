@@ -67,15 +67,15 @@ defmodule XqliteNIF do
       and its cancellable twin) take an integer argument, so anything else
       raises there — that is what keeps a huge batch size out.
 
-  **Schema names:**
-  A function that takes a schema name judges it under the connection lock
+  **Database names:**
+  A function that takes a `db_name` judges it under the connection lock
   before SQLite is asked, with SQLite's own lookup: `temp` is always known,
   ASCII case is folded, and no SQL runs, so no authorizer can deny it. A
-  name that is not attached answers `{:error, {:no_such_schema, name}}` before
+  name that is not attached answers `{:error, {:no_such_database, name}}` before
   anything is changed or any file is opened, and `""`, which SQLite reads as
-  every database, `{:error, {:invalid_schema_name, ""}}`. `deserialize/4`
-  answers `{:error, {:invalid_schema_name, name}}` for `temp` in any ASCII
-  case too, the one schema SQLite cannot load an image into; every other
+  every database, `{:error, {:invalid_db_name, ""}}`. `deserialize/4`
+  answers `{:error, {:invalid_db_name, name}}` for `temp` in any ASCII
+  case too, the one database SQLite cannot load an image into; every other
   function takes it. `txn_state/2` and `schema_list_objects/2` take `:all`
   for every attached database.
 
@@ -910,21 +910,21 @@ defmodule XqliteNIF do
   def schema_databases(_conn), do: err()
 
   @doc """
-  Lists schema objects (tables, views, etc.) in a specified database schema.
+  Lists schema objects (tables, views, etc.) in a specified database.
 
-  Corresponds to `PRAGMA "schema_name".table_list`, or to the bare
+  Corresponds to `PRAGMA "db_name".table_list`, or to the bare
   `PRAGMA table_list` over every attached database for `:all`. This PRAGMA
   primarily lists tables, views, and virtual tables.
 
   `conn` is the database connection resource.
-  `schema_name` (String.t() | :all): a schema such as "main", "temp" or an
+  `db_name` (String.t() | :all): "main", "temp" or an
   attached database's name, in any ASCII case.
 
   Returns `{:ok, list_of_object_info}` on success, where `list_of_object_info`
   is a list of `Xqlite.Schema.SchemaObjectInfo` structs for objects matching
-  the specified schema.
+  the specified database.
   Each struct contains:
-    - `:schema` (String.t()): Name of the schema containing the object.
+    - `:db_name` (String.t()): Name of the database containing the object.
     - `:name` (String.t()): Name of the object.
     - `:object_type` (atom): The type of object (e.g., `:table`, `:view`, `:virtual`).
     - `:column_count` (integer()): Number of columns (meaningful for tables/views).
@@ -932,9 +932,9 @@ defmodule XqliteNIF do
     - `:strict` (boolean()): `true` if the table was declared using `STRICT` mode.
   Returns `{:error, reason}` on failure.
   """
-  @spec schema_list_objects(conn :: Xqlite.conn(), schema_name :: String.t() | :all) ::
+  @spec schema_list_objects(conn :: Xqlite.conn(), db_name :: String.t() | :all) ::
           {:ok, [Xqlite.Schema.SchemaObjectInfo.t()]} | Xqlite.error()
-  def schema_list_objects(_conn, _schema), do: err()
+  def schema_list_objects(_conn, _db_name), do: err()
 
   @doc """
   Retrieves detailed information about columns in a specific table or view.
@@ -1102,11 +1102,11 @@ defmodule XqliteNIF do
   anything runs. Before anything is switched it returns `{:error, :transaction_in_progress}`
   while a transaction is open, `{:error, :statement_mid_run}`
   while a statement, stream or blob of the connection is mid-run, and
-  `{:error, {:no_such_schema, schema}}` for a schema the connection lacks.
+  `{:error, {:no_such_database, db_name}}` for a database the connection lacks.
   Inside the transaction it returns `{:error, {:table_changed, %{table: table}}}`
-  when `PRAGMA schema_version` of `schema` is no longer `schema_version`, or
+  when `PRAGMA schema_version` of `db_name` is no longer `schema_version`, or
   when the stored `sqlite_master` text of `table`, its indexes and its
-  triggers, the `TEMP` triggers on its name in any ASCII case included when `schema` is not
+  triggers, the `TEMP` triggers on its name in any ASCII case included when `db_name` is not
   `"temp"`, differs from `stored_texts`, in any order. Before the `COMMIT` it returns
   `{:error, {:strict_not_applied, %{table: table}}}` when `table` is not STRICT.
 
@@ -1117,12 +1117,12 @@ defmodule XqliteNIF do
   @spec strict_rebuild(
           conn :: Xqlite.conn(),
           statements :: [String.t()],
-          schema :: String.t(),
+          db_name :: String.t(),
           table :: String.t(),
           schema_version :: integer(),
           stored_texts :: [String.t()]
         ) :: :ok | Xqlite.error()
-  def strict_rebuild(_conn, _statements, _schema, _table, _schema_version, _stored_texts),
+  def strict_rebuild(_conn, _statements, _db_name, _table, _schema_version, _stored_texts),
     do: err()
 
   @doc """
@@ -1230,7 +1230,7 @@ defmodule XqliteNIF do
   def put_limit(_conn, _category, _value), do: err()
 
   @doc """
-  Returns the transaction state of the named schema, or the highest over every
+  Returns the transaction state of the named database, or the highest over every
   attached database for `:all`.
 
   Equivalent to `sqlite3_txn_state`. It takes the connection lock, so it
@@ -1238,19 +1238,19 @@ defmodule XqliteNIF do
 
   Possible values:
 
-    * `:none` — no transaction active on this schema.
+    * `:none` — no transaction active on this database.
     * `:read` — a read transaction is active.
     * `:write` — a write transaction is active.
     * `:unknown` — future variants (SQLite added a state we don't map yet).
 
   ## The file lock
 
-  `txn_state` answers the transaction state SQLite keeps per schema (none, read or write), not
+  `txn_state` answers the transaction state SQLite keeps per database (none, read or write), not
   the file lock (none, shared, reserved, pending or exclusive), which xqlite does not offer.
   """
   @spec txn_state(Xqlite.conn(), String.t() | :all) ::
           {:ok, :none | :read | :write | :unknown} | Xqlite.error()
-  def txn_state(_conn, _schema), do: err()
+  def txn_state(_conn, _db_name), do: err()
 
   @doc """
   Forces a WAL checkpoint. Equivalent to `sqlite3_wal_checkpoint_v2`.
@@ -1266,18 +1266,18 @@ defmodule XqliteNIF do
       drain so the next writer can restart the WAL from the beginning.
     * `:truncate` — as `:restart`, plus truncates the WAL file on disk.
 
-  `schema` names the one database to checkpoint; checkpoint each by name, as
+  `db_name` names the one database to checkpoint; checkpoint each by name, as
   SQLite's every-database form reports the first database's counts alone.
 
-  Returns `{:ok, %{log_pages: n, checkpointed_pages: n, busy: bool}}`:
+  Returns `{:ok, %{wal_pages: n, checkpointed_pages: n, busy: bool}}`:
 
-    * `log_pages` — size of the WAL log in pages after the checkpoint.
+    * `wal_pages` — size of the WAL in pages after the checkpoint.
     * `checkpointed_pages` — number of pages the checkpoint actually
       moved from the WAL into the database.
     * `busy` — `true` if the checkpoint did not complete all of its work
       because other connections held back progress.
 
-  A `schema` whose database is not in WAL mode as this connection
+  A `db_name` whose database is not in WAL mode as this connection
   sees it returns `{:error, :not_in_wal_mode}`, and so does a WAL database
   this connection has not read yet. A checkpoint lock another connection
   holds returns `{:error, {:database_busy, _}}`. Any other
@@ -1288,7 +1288,7 @@ defmodule XqliteNIF do
           :passive | :full | :restart | :truncate,
           String.t()
         ) :: {:ok, map()} | Xqlite.error()
-  def wal_checkpoint(_conn, _mode, _schema), do: err()
+  def wal_checkpoint(_conn, _mode, _db_name), do: err()
 
   @doc """
   Returns a structured snapshot of `sqlite3_db_status` counters for the
@@ -2065,15 +2065,15 @@ defmodule XqliteNIF do
   def unregister_rollback_hook(_conn, _handle), do: err()
 
   @doc """
-  Registers a progress-tick subscriber on the connection.
+  Registers a subscriber to progress messages on the connection.
 
-  Once per `every_n` runs of SQLite's progress handler (see
+  Once per `every_n` ticks, a tick being one run of SQLite's progress handler (see
   `Xqlite.create_cancel_token/0` for when SQLite runs it), forwards
 
-      {:xqlite_progress, %{callback_count: callback_count, elapsed_ms: elapsed_ms, tag: tag}}
+      {:xqlite_progress, %{ticks: ticks, elapsed_ms: elapsed_ms, tag: tag}}
 
-  to `pid`. `callback_count` is this subscriber's own counter (starts at
-  0, incremented every callback fire, emit when divisible by `every_n`).
+  to `pid`. `ticks` is how many ticks this subscriber had seen before this
+  one, so the first message holds 0 and each later one a multiple of `every_n`.
   `elapsed_ms` is the wall time since this subscriber was registered.
 
   Multiple subscribers can coexist on the same connection — each gets a
@@ -2088,8 +2088,8 @@ defmodule XqliteNIF do
 
   This subscriber-list shares the SQLite progress-handler slot with
   cancellation. Both compose: cancel signals interrupt the query
-  *before* tick emission. Tick subscribers do not affect cancellation
-  latency beyond a handful of nanoseconds per fire.
+  *before* a message is sent. Progress subscribers do not affect cancellation
+  latency beyond a handful of nanoseconds per tick.
 
   Returns `{:ok, handle}` on success or `{:error, reason}` on failure.
   """
@@ -2102,7 +2102,7 @@ defmodule XqliteNIF do
   def register_progress_hook(_conn, _pid, _every_n, _tag), do: err()
 
   @doc """
-  Unregisters a progress-tick subscriber by its handle.
+  Unregisters a progress subscriber by its handle.
 
   Idempotent — passing an unknown handle (already-unregistered, or
   never registered on this connection) is a no-op and returns `:ok`.
@@ -2118,50 +2118,50 @@ defmodule XqliteNIF do
   Serializes an attached database to a contiguous binary.
 
   Atomic, point-in-time snapshot. Use `Xqlite.serialize/1` for a default
-  `"main"` schema.
+  `db_name` of `"main"`.
 
   Returns `{:ok, binary}` on success or `{:error, reason}` on failure, as
-  `Xqlite.serialize/2` describes: `:no_pages` for an empty schema whose first
-  page SQLite cannot write, and for the unused temp schema; `:transaction_in_progress`
-  while the connection holds a write transaction on the schema.
+  `Xqlite.serialize/2` describes: `:no_pages` for an empty database whose first
+  page SQLite cannot write, and for the unused temp database; `:transaction_in_progress`
+  while the connection holds a write transaction on the database.
   """
-  @spec serialize(conn :: Xqlite.conn(), schema :: String.t()) ::
+  @spec serialize(conn :: Xqlite.conn(), db_name :: String.t()) ::
           {:ok, binary()} | Xqlite.error()
-  def serialize(_conn, _schema), do: err()
+  def serialize(_conn, _db_name), do: err()
 
   @doc """
-  Deserializes a binary into the named schema, replacing its contents.
+  Deserializes a binary into the named database, replacing its contents.
 
   The binary is what `serialize/2` returns, judged as `Xqlite.deserialize/4`
   describes, which also says when a database file's bytes are one. A rejected
   image replaces nothing and returns
   `{:error, {:invalid_image, %{reason: reason, code: code}}}`, `reason` being
-  `:not_a_database`, `:malformed`, `:read_only_image` or `:encoding_mismatch`. An attached schema
+  `:not_a_database`, `:malformed`, `:read_only_image` or `:encoding_mismatch`. An attached database
   takes only the connection's text encoding, and `"main"` only UTF-8 on a UTF-8
-  connection: load a UTF-16 image into an attached schema of a connection with
+  connection: load a UTF-16 image into an attached database of a connection with
   the same encoding, or open its file directly. A deserialized connection operates on the
   new database entirely in memory, and statements and streams prepared before
-  the load run against it; a statement or stream still running on any schema
+  the load run against it; a statement or stream still running on any database
   of the connection, or a blob open on one, makes the load answer
   `{:error, :statement_mid_run}` and replace nothing. While `set_authorizer/2` denies `:attach`,
   a load that passes these checks answers `{:error, {:authorization_denied, %{code: 23, message:
   _}}}`, for the `ATTACH` SQLite prepares inside `sqlite3_deserialize`, and replaces nothing.
 
-  When `read_only` is `true`, write operations on the schema fail with
+  When `read_only` is `true`, write operations on the database fail with
   `{:error, {:read_only_database, %{code: 8, message: _}}}`. When `false` it is writable and
   may grow as needed.
 
-  Use `Xqlite.deserialize/4` for defaulted `schema`/`read_only`.
+  Use `Xqlite.deserialize/4` for defaulted `db_name`/`read_only`.
 
   Returns `:ok` on success or `{:error, reason}` on failure.
   """
   @spec deserialize(
           conn :: Xqlite.conn(),
-          schema :: String.t(),
+          db_name :: String.t(),
           data :: binary(),
           read_only :: boolean()
         ) :: :ok | Xqlite.error()
-  def deserialize(_conn, _schema, _data, _read_only), do: err()
+  def deserialize(_conn, _db_name, _data, _read_only), do: err()
 
   @doc """
   Enables or disables extension loading for the given connection.
@@ -2191,41 +2191,41 @@ defmodule XqliteNIF do
   def load_extension(_conn, _path, _entry_point), do: err()
 
   @doc """
-  Backs up the named schema to a file at `dest_path`.
+  Backs up the named database to a file at `dest_path`.
 
   The destination file is created or overwritten, in one step inside one read transaction
   of the source; `Xqlite.backup/3` says what that lets other connections do, which locks
   answer at once, which destinations are rejected and what a failed copy
   leaves.
 
-  Use `Xqlite.backup/2` for a defaulted `"main"` schema.
+  Use `Xqlite.backup/2` for a defaulted `db_name` of `"main"`.
   """
   @spec backup(
           conn :: Xqlite.conn(),
-          schema :: String.t(),
+          db_name :: String.t(),
           dest_path :: String.t()
         ) :: :ok | Xqlite.error()
-  def backup(_conn, _schema, _dest_path), do: err()
+  def backup(_conn, _db_name, _dest_path), do: err()
 
   @doc """
-  Restores the named schema from a file at `src_path`.
+  Restores the named database from a file at `src_path`.
 
-  The connection's existing data in that schema is overwritten. A statement
-  or stream still running on any schema of the connection, or a blob open on
+  The connection's existing data in that database is overwritten. A statement
+  or stream still running on any database of the connection, or a blob open on
   one, answers `{:error, :statement_mid_run}` and copies
   nothing; a source with no pages answers `{:error, :no_pages}` and a
   read-only connection `{:error, {:cannot_restore, :read_only_connection}}`,
   both changing nothing (see `Xqlite.restore/3`). The copy runs in one step inside one read
   transaction of the source file; `Xqlite.backup/3` says what that lets other connections do.
 
-  Use `Xqlite.restore/2` for a defaulted `"main"` schema.
+  Use `Xqlite.restore/2` for a defaulted `db_name` of `"main"`.
   """
   @spec restore(
           conn :: Xqlite.conn(),
-          schema :: String.t(),
+          db_name :: String.t(),
           src_path :: String.t()
         ) :: :ok | Xqlite.error()
-  def restore(_conn, _schema, _src_path), do: err()
+  def restore(_conn, _db_name, _src_path), do: err()
 
   @doc """
   Backs up a database to a file with progress reporting and cancellation.
@@ -2251,13 +2251,13 @@ defmodule XqliteNIF do
   """
   @spec backup_with_progress(
           conn :: Xqlite.conn(),
-          schema :: String.t(),
+          db_name :: String.t(),
           dest_path :: String.t(),
           pid :: pid(),
           pages_per_step :: pos_integer(),
           cancel_tokens :: [reference()]
         ) :: :ok | Xqlite.error()
-  def backup_with_progress(_conn, _schema, _dest_path, _pid, _pages_per_step, _cancel_tokens),
+  def backup_with_progress(_conn, _db_name, _dest_path, _pid, _pages_per_step, _cancel_tokens),
     do: err()
 
   @doc """
@@ -2362,7 +2362,7 @@ defmodule XqliteNIF do
   connection holds, even on a database the changeset never writes or for an empty changeset,
   answers `{:error, {:database_busy, _}}` at once; `Xqlite.retry_busy/3` waits for it. A
   `:transaction` deny stops the apply there, and so does a statement of this connection that
-  SQLite counts as a write while it is mid-run, answering `{:error, :statement_mid_run}`. A schema
+  SQLite counts as a write while it is mid-run, answering `{:error, :statement_mid_run}`. A database
   `Xqlite.deserialize/4` loaded with `read_only: true` counts as writable, since SQLite's
   `sqlite3_db_readonly` answers 0 for it: the apply answers
   `{:error, {:read_only_database, %{code: 8, message: message}}}` there, an empty changeset
@@ -2401,7 +2401,7 @@ defmodule XqliteNIF do
   Returns an opaque blob handle for reading/writing chunks of a BLOB
   value without loading the entire thing into memory.
 
-  - `db` — database name (typically `"main"`)
+  - `db_name` — database name (typically `"main"`)
   - `table` — table name
   - `column` — column name containing the BLOB
   - `row_id` — rowid of the row
@@ -2411,13 +2411,13 @@ defmodule XqliteNIF do
   """
   @spec blob_open(
           conn :: Xqlite.conn(),
-          db :: String.t(),
+          db_name :: String.t(),
           table :: String.t(),
           column :: String.t(),
           row_id :: integer(),
           read_only :: boolean()
         ) :: {:ok, reference()} | Xqlite.error()
-  def blob_open(_conn, _db, _table, _column, _row_id, _read_only), do: err()
+  def blob_open(_conn, _db_name, _table, _column, _row_id, _read_only), do: err()
 
   @doc """
   Reads up to `length` bytes from the blob, starting at `offset`.

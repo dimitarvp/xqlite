@@ -14,7 +14,7 @@ defmodule Xqlite.NIF.SerializeTest do
       assert binary_part(binary, 0, 16) == "SQLite format 3\0"
     end
 
-    test "serialize with explicit schema", %{conn: conn} do
+    test "serialize with explicit db_name", %{conn: conn} do
       assert {:ok, binary} = NIF.serialize(conn, "main")
       assert is_binary(binary)
       assert byte_size(binary) > 0
@@ -94,7 +94,7 @@ defmodule Xqlite.NIF.SerializeTest do
       NIF.close(conn2)
     end
 
-    test "serialize answers :transaction_in_progress inside a write transaction on its schema",
+    test "serialize answers :transaction_in_progress inside a write transaction on its database",
          %{conn: conn} do
       in_progress = {:error, :transaction_in_progress}
       :ok = NIF.execute_batch(conn, "CREATE TABLE t (a); INSERT INTO t VALUES (1), (2), (3);")
@@ -122,7 +122,7 @@ defmodule Xqlite.NIF.SerializeTest do
       :ok = NIF.execute_batch(conn, "ROLLBACK")
     end
 
-    test "serialize of a loaded schema answers :transaction_in_progress while a write spills pages",
+    test "serialize of a loaded database answers :transaction_in_progress while a write spills pages",
          %{conn: conn} do
       image =
         image_of("""
@@ -412,7 +412,7 @@ defmodule Xqlite.NIF.SerializeTest do
       assert {:ok, %{rows: []}} = NIF.query(conn, "SELECT v FROM t", [])
     end
 
-    test "options in the schema's place load a read-only image into main", %{conn: conn} do
+    test "options in db_name's place load a read-only image into main", %{conn: conn} do
       <<head::binary-size(18), _, tail::binary>> = image_of("CREATE TABLE t (v);")
       assert :ok = Xqlite.deserialize(conn, <<head::binary, 3, tail::binary>>, read_only: true)
     end
@@ -432,7 +432,7 @@ defmodule Xqlite.NIF.SerializeTest do
       end
     end
 
-    test "an image SQLite cannot read is rejected before it replaces a schema", %{conn: conn} do
+    test "an image SQLite cannot read is rejected before it replaces a database", %{conn: conn} do
       {:ok, src} = NIF.open_in_memory(":memory:")
       :ok = NIF.execute_batch(src, "CREATE TABLE t AS SELECT zeroblob(20000) AS v;")
       {:ok, image} = NIF.serialize(src, "main")
@@ -485,7 +485,7 @@ defmodule Xqlite.NIF.SerializeTest do
       NIF.close(src)
     end
 
-    test "a write prepared before a load runs against the loaded schema, under the caller's deny list",
+    test "a write prepared before a load runs against the loaded database, under the caller's deny list",
          %{conn: conn} do
       :ok = NIF.execute_batch(conn, "CREATE TABLE t (a INTEGER PRIMARY KEY, b TEXT);")
       {:ok, 1} = NIF.execute(conn, "INSERT INTO t VALUES (1, 'one')", [])
@@ -520,7 +520,9 @@ defmodule Xqlite.NIF.SerializeTest do
       :ok = NIF.stmt_finalize(select)
     end
 
-    test "serialize/2 of a schema another connection holds locked answers busy", %{conn: conn} do
+    test "serialize/2 of a database another connection holds locked answers busy", %{
+      conn: conn
+    } do
       path = Xqlite.TestUtil.tmp_db_path("locked")
       {:ok, holder} = Xqlite.open(path, journal_mode: :delete)
       :ok = NIF.execute_batch(holder, "CREATE TABLE t (a);")
@@ -534,7 +536,7 @@ defmodule Xqlite.NIF.SerializeTest do
       :ok = NIF.close(holder)
     end
 
-    test "an empty schema SQLite cannot write a first page to answers :no_pages, and so does the unused temp schema, writing nothing",
+    test "an empty database SQLite cannot write a first page to answers :no_pages, and so does the unused temp database, writing nothing",
          %{conn: conn} do
       path = Xqlite.TestUtil.tmp_db_path("zero_bytes")
       File.write!(path, "")
@@ -545,9 +547,9 @@ defmodule Xqlite.NIF.SerializeTest do
       {:ok, 0} = NIF.execute(conn, "ATTACH ':memory:' AS empty", [])
       :ok = Xqlite.set_authorizer(conn, [:transaction])
 
-      for {c, schema} <- [{conn, "empty"}, {zero, "main"}] do
+      for {c, db_name} <- [{conn, "empty"}, {zero, "main"}] do
         {:error, {:no_such_table, "nosuch"}} = NIF.query(c, "SELECT * FROM nosuch", [])
-        assert {:error, :no_pages} = Xqlite.serialize(c, schema)
+        assert {:error, :no_pages} = Xqlite.serialize(c, db_name)
       end
 
       Enum.each([zero, fresh], &NIF.close/1)
@@ -636,7 +638,7 @@ defmodule Xqlite.NIF.SerializeTest do
       assert rows == Enum.map(18..29, &[&1])
     end
 
-    test "a load or a restore while a statement runs on another schema answers :statement_mid_run, and the statement finishes with its types",
+    test "a load or a restore while a statement runs on another database answers :statement_mid_run, and the statement finishes with its types",
          %{conn: conn} do
       path = Xqlite.TestUtil.tmp_db_path("restore_src")
       {:ok, src} = Xqlite.open(path, journal_mode: :delete)
@@ -671,7 +673,7 @@ defmodule Xqlite.NIF.SerializeTest do
       names = for t <- ~w(t T), e <- ~w(e E), m <- ~w(m M), p <- ~w(p P), do: t <> e <> m <> p
 
       for name <- names, bytes <- [image, "no image"] do
-        assert {:error, {:invalid_schema_name, ^name}} = Xqlite.deserialize(conn, bytes, name)
+        assert {:error, {:invalid_db_name, ^name}} = Xqlite.deserialize(conn, bytes, name)
       end
 
       assert :ok = NIF.deserialize(conn, "main", image, false)

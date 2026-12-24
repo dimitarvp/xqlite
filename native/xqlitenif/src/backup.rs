@@ -10,12 +10,12 @@ use std::time::Duration;
 /// SQLite's step count for every remaining page in one step.
 pub(crate) const ALL_PAGES: c_int = -1;
 
-/// Copies `schema` of `conn` over the main database of the file at
+/// Copies `db_name` of `conn` over the main database of the file at
 /// `dest_path`, `pages` pages a step. The tokens are read before the file is
 /// opened, so a signalled one creates no file, and between steps.
 pub(crate) fn backup_to(
     conn: &Connection,
-    schema: &str,
+    db_name: &str,
     dest_path: &str,
     pages: c_int,
     tokens: &[Arc<AtomicBool>],
@@ -23,18 +23,18 @@ pub(crate) fn backup_to(
 ) -> Result<(), XqliteError> {
     cancel_if_signalled(tokens)?;
     let mut dst = open_file(dest_path, OpenFlags::default())?;
-    let backup = Backup::new_with_names(conn, schema, &mut dst, "main")?;
+    let backup = Backup::new_with_names(conn, db_name, &mut dst, "main")?;
     run(&backup, pages, tokens, on_step)
 }
 
-/// Copies the main database of the file at `src_path` over `schema`. The file
+/// Copies the main database of the file at `src_path` over `db_name`. The file
 /// is opened read-only and never created. A source with no pages is rejected
 /// before anything is copied, and so is a copy while any statement, stream or
 /// blob of the connection is mid-run, since the copy's end drops every cached
 /// schema.
 pub(crate) fn restore_from(
     conn: &mut Connection,
-    schema: &str,
+    db_name: &str,
     src_path: &str,
     read_only: bool,
 ) -> Result<(), XqliteError> {
@@ -52,7 +52,7 @@ pub(crate) fn restore_from(
         return Err(XqliteError::NoPages);
     }
     crate::progress_dispatch::require_idle(conn)?;
-    let restore = Backup::new_with_names(&src, "main", conn, schema)?;
+    let restore = Backup::new_with_names(&src, "main", conn, db_name)?;
     run(&restore, ALL_PAGES, &[], |_, _| ())
 }
 

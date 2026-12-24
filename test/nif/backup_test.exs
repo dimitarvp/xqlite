@@ -49,7 +49,7 @@ defmodule Xqlite.NIF.BackupTest do
         NIF.close(verify_conn)
       end
 
-      test "backup with explicit main schema", %{conn: conn, backup_path: path} do
+      test "backup with explicit main db_name", %{conn: conn, backup_path: path} do
         :ok = NIF.execute_batch(conn, "CREATE TABLE bk_schema (id INTEGER PRIMARY KEY);")
         {:ok, 1} = NIF.execute(conn, "INSERT INTO bk_schema VALUES (1)", [])
 
@@ -207,8 +207,8 @@ defmodule Xqlite.NIF.BackupTest do
         assert {:error, _} = NIF.backup(conn, "main", "/no/such/directory/backup.db")
       end
 
-      test "backup with invalid schema returns error", %{conn: conn, backup_path: path} do
-        assert {:error, {:no_such_schema, "nope"}} = NIF.backup(conn, "nope", path)
+      test "backup with invalid db_name returns error", %{conn: conn, backup_path: path} do
+        assert {:error, {:no_such_database, "nope"}} = NIF.backup(conn, "nope", path)
         refute File.exists?(path)
       end
 
@@ -253,7 +253,7 @@ defmodule Xqlite.NIF.BackupTest do
         NIF.close(dest_conn)
       end
 
-      test "restore with explicit main schema", %{conn: conn, backup_path: path} do
+      test "restore with explicit main db_name", %{conn: conn, backup_path: path} do
         :ok = NIF.execute_batch(conn, "CREATE TABLE rs_sch (val TEXT);")
         {:ok, 1} = NIF.execute(conn, "INSERT INTO rs_sch VALUES ('schema_test')", [])
         :ok = NIF.backup(conn, "main", path)

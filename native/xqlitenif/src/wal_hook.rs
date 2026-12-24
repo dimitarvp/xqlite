@@ -54,7 +54,7 @@ unsafe extern "C" fn wal_hook_callback(
     user_data: *mut c_void,
     db: *mut ffi::sqlite3,
     db_name: *const c_char,
-    pages: c_int,
+    wal_pages: c_int,
 ) -> c_int {
     // Guard the body against a future panic: this callback is registered
     // via raw `ffi::sqlite3_wal_hook`, so no rusqlite trampoline catches a
@@ -76,7 +76,7 @@ unsafe extern "C" fn wal_hook_callback(
                 hook_util::send_hook_message(&entry.state, atoms::xqlite_wal(), |env| {
                     [
                         (atoms::db_name(), hook_util::make_binary(env, name)),
-                        (atoms::wal_pages(), enif_make_int64(env, pages.into())),
+                        (atoms::wal_pages(), enif_make_int64(env, wal_pages.into())),
                     ]
                 });
             });
@@ -87,7 +87,7 @@ unsafe extern "C" fn wal_hook_callback(
         // Like SQLite's own hook, the checkpoint result is ignored —
         // SQLITE_BUSY is routine for a passive checkpoint under readers.
         let threshold = dispatch.autocheckpoint_pages.load(Ordering::Relaxed);
-        if threshold > 0 && pages >= threshold {
+        if threshold > 0 && wal_pages >= threshold {
             // SAFETY: SQLite invokes this hook on the thread that is mid-
             // commit on `db`, i.e. the thread already holding the connection
             // Mutex — the raw-handle locking rule is satisfied. `db` and

@@ -324,13 +324,13 @@ defmodule Xqlite.NIF.BackupProgressTest do
                  )
       end
 
-      test "invalid schema returns error", %{conn: conn, backup_path: path} do
+      test "invalid db_name returns error", %{conn: conn, backup_path: path} do
         {:ok, token} = NIF.create_cancel_token()
 
         assert {:error, _} =
                  NIF.backup_with_progress(
                    conn,
-                   "nonexistent_schema",
+                   "nonexistent_database",
                    path,
                    self(),
                    10,

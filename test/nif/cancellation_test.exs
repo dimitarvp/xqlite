@@ -350,14 +350,14 @@ defmodule Xqlite.NIF.CancellationTest do
     """
   end
 
-  # Signals once a progress tick shows the call running, never before it starts.
+  # Signals once a progress message shows the call running, never before it starts.
   defp assert_cancellation(conn, nif_fun) do
     {:ok, token} = NIF.create_cancel_token()
-    {:ok, ticks} = NIF.register_progress_hook(conn, self(), 1_000_000, nil)
+    {:ok, handle} = NIF.register_progress_hook(conn, self(), 1_000_000, nil)
     task = Task.async(fn -> nif_fun.(conn, token) end)
     assert_receive {:xqlite_progress, %{}}, @await_timeout
     assert :ok = NIF.cancel_operation(token)
     assert {:error, :operation_cancelled} == Task.await(task, @await_timeout)
-    assert :ok = NIF.unregister_progress_hook(conn, ticks)
+    assert :ok = NIF.unregister_progress_hook(conn, handle)
   end
 end

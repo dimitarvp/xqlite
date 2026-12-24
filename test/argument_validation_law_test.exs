@@ -5,7 +5,7 @@ defmodule Xqlite.ArgumentValidationLawTest do
 
   `begin/2`, `wal_checkpoint/3` and `txn_state/2` used to carry the
   accepted values in a function-head guard, so a typo — a string mode,
-  an atom schema — came back as a `FunctionClauseError`. Each property
+  an atom db_name — came back as a `FunctionClauseError`. Each property
   below generates terms of every type outside the accepted set and
   pins the error shape; the plain tests beside them pin the accepted
   values, including the transaction state each `begin/2` mode leaves
@@ -47,7 +47,7 @@ defmodule Xqlite.ArgumentValidationLawTest do
     StreamData.filter(any_term(), fn term -> term not in accepted end)
   end
 
-  defp non_schema_term do
+  defp non_db_name_term do
     StreamData.filter(any_term(), fn term -> not (is_binary(term) or term == :all) end)
   end
 
@@ -130,23 +130,23 @@ defmodule Xqlite.ArgumentValidationLawTest do
       end
     end
 
-    property "wal_checkpoint/3 refuses a schema that is not a string", %{conn: conn} do
+    property "wal_checkpoint/3 refuses a db_name that is not a string", %{conn: conn} do
       check all(
-              schema <- StreamData.filter(any_term(), &(not is_binary(&1))),
+              db_name <- StreamData.filter(any_term(), &(not is_binary(&1))),
               max_runs: 2000
             ) do
-        assert {:error, {:invalid_schema_name, ^schema}} =
-                 Xqlite.wal_checkpoint(conn, :passive, schema)
+        assert {:error, {:invalid_db_name, ^db_name}} =
+                 Xqlite.wal_checkpoint(conn, :passive, db_name)
       end
     end
 
-    property "txn_state/2 rejects a schema that is neither a string nor :all", %{conn: conn} do
-      check all(schema <- non_schema_term(), max_runs: 2000) do
-        assert {:error, {:invalid_schema_name, ^schema}} = Xqlite.txn_state(conn, schema)
+    property "txn_state/2 rejects a db_name that is neither a string nor :all", %{conn: conn} do
+      check all(db_name <- non_db_name_term(), max_runs: 2000) do
+        assert {:error, {:invalid_db_name, ^db_name}} = Xqlite.txn_state(conn, db_name)
       end
     end
 
-    test "txn_state/2 accepts a string schema and :all", %{conn: conn} do
+    test "txn_state/2 accepts a string db_name and :all", %{conn: conn} do
       assert {:ok, :none} == Xqlite.txn_state(conn, "main")
       assert {:ok, :none} == Xqlite.txn_state(conn, :all)
       assert {:ok, :none} == Xqlite.txn_state(conn)

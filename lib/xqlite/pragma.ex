@@ -115,7 +115,7 @@ defmodule Xqlite.Pragma do
     application_id: %PragmaSpec{
       return_type: :int,
       read_arities: [0],
-      schema_prefix: true,
+      db_name_prefix: true,
       writable: true,
       valid_values: @signed_i32
     },
@@ -134,7 +134,7 @@ defmodule Xqlite.Pragma do
     cache_size: %PragmaSpec{
       return_type: :int,
       read_arities: [0],
-      schema_prefix: true,
+      db_name_prefix: true,
       writable: true
     },
     # A value between 1 and the cache's own page count is stored as written but
@@ -149,7 +149,7 @@ defmodule Xqlite.Pragma do
     freelist_count: %PragmaSpec{
       return_type: :int,
       read_arities: [0],
-      schema_prefix: true
+      db_name_prefix: true
     },
     hard_heap_limit: %PragmaSpec{
       return_type: :int,
@@ -160,7 +160,7 @@ defmodule Xqlite.Pragma do
     journal_size_limit: %PragmaSpec{
       return_type: :int,
       read_arities: [0],
-      schema_prefix: true,
+      db_name_prefix: true,
       writable: true,
       valid_values: @journal_size
     },
@@ -168,26 +168,26 @@ defmodule Xqlite.Pragma do
     max_page_count: %PragmaSpec{
       return_type: :int,
       read_arities: [0],
-      schema_prefix: true,
+      db_name_prefix: true,
       writable: true,
       valid_values: @page_count
     },
     mmap_size: %PragmaSpec{
       return_type: :int,
       read_arities: [0],
-      schema_prefix: true,
+      db_name_prefix: true,
       writable: true,
       valid_values: @mmap_size
     },
     page_count: %PragmaSpec{
       return_type: :int,
       read_arities: [0],
-      schema_prefix: true
+      db_name_prefix: true
     },
     page_size: %PragmaSpec{
       return_type: :int,
       read_arities: [0],
-      schema_prefix: true,
+      db_name_prefix: true,
       writable: true,
       valid_values: [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
     },
@@ -206,7 +206,7 @@ defmodule Xqlite.Pragma do
     user_version: %PragmaSpec{
       return_type: :int,
       read_arities: [0],
-      schema_prefix: true,
+      db_name_prefix: true,
       writable: true,
       valid_values: @signed_i32
     },
@@ -219,7 +219,7 @@ defmodule Xqlite.Pragma do
     auto_vacuum: %PragmaSpec{
       return_type: :int,
       read_arities: [0],
-      schema_prefix: true,
+      db_name_prefix: true,
       writable: true,
       valid_values: 0..2,
       int_mapping: %{0 => :none, 1 => :full, 2 => :incremental}
@@ -227,7 +227,7 @@ defmodule Xqlite.Pragma do
     secure_delete: %PragmaSpec{
       return_type: :int,
       read_arities: [0],
-      schema_prefix: true,
+      db_name_prefix: true,
       writable: true,
       # SQLite reads a non-zero integer here as the boolean "true", so 2 stores
       # 1: the "fast" mode is reachable by its word alone.
@@ -237,7 +237,7 @@ defmodule Xqlite.Pragma do
     synchronous: %PragmaSpec{
       return_type: :int,
       read_arities: [0],
-      schema_prefix: true,
+      db_name_prefix: true,
       writable: true,
       valid_values: [0, 1, 2, 3, "OFF", "NORMAL", "FULL", "EXTRA"],
       int_mapping: %{0 => :off, 1 => :normal, 2 => :full, 3 => :extra}
@@ -336,26 +336,26 @@ defmodule Xqlite.Pragma do
     journal_mode: %PragmaSpec{
       return_type: :text,
       read_arities: [0],
-      schema_prefix: true,
+      db_name_prefix: true,
       writable: true,
       valid_values: ~w(DELETE TRUNCATE PERSIST MEMORY WAL OFF)
     },
     locking_mode: %PragmaSpec{
       return_type: :text,
       read_arities: [0],
-      schema_prefix: true,
+      db_name_prefix: true,
       writable: true,
       valid_values: ~w(NORMAL EXCLUSIVE)
     },
     integrity_check: %PragmaSpec{
       return_type: :list,
       read_arities: [0, 1],
-      schema_prefix: true
+      db_name_prefix: true
     },
     quick_check: %PragmaSpec{
       return_type: :list,
       read_arities: [0, 1],
-      schema_prefix: true
+      db_name_prefix: true
     },
     collation_list: %PragmaSpec{return_type: :list, read_arities: [0]},
     compile_options: %PragmaSpec{return_type: :list, read_arities: [0]},
@@ -363,36 +363,36 @@ defmodule Xqlite.Pragma do
     foreign_key_check: %PragmaSpec{
       return_type: :list,
       read_arities: [0, 1],
-      schema_prefix: true
+      db_name_prefix: true
     },
     foreign_key_list: %PragmaSpec{return_type: :list, read_arities: [1]},
     function_list: %PragmaSpec{return_type: :list, read_arities: [0]},
     index_info: %PragmaSpec{
       return_type: :list,
       read_arities: [1],
-      schema_prefix: true
+      db_name_prefix: true
     },
     index_list: %PragmaSpec{
       return_type: :list,
       read_arities: [1],
-      schema_prefix: true
+      db_name_prefix: true
     },
     index_xinfo: %PragmaSpec{
       return_type: :list,
       read_arities: [1],
-      schema_prefix: true
+      db_name_prefix: true
     },
     module_list: %PragmaSpec{return_type: :list, read_arities: [0]},
     pragma_list: %PragmaSpec{return_type: :list, read_arities: [0]},
     table_info: %PragmaSpec{
       return_type: :list,
       read_arities: [1],
-      schema_prefix: true
+      db_name_prefix: true
     },
     table_xinfo: %PragmaSpec{
       return_type: :list,
       read_arities: [1],
-      schema_prefix: true
+      db_name_prefix: true
     }
   }
 
@@ -739,7 +739,7 @@ defmodule Xqlite.Pragma do
     The values `"main"` and `"temp"` are treated specially, as in
     instruct sqlite to use the main (originally opened) database or a temporary DB
     respectively. Any other value refers to a name of an ATTACH-ed database. A name
-    SQLite's own lookup does not know answers `{:error, {:no_such_schema, db_name}}`
+    SQLite's own lookup does not know answers `{:error, {:no_such_database, db_name}}`
     with the name as given. The lookup is a call of its own before the statement,
     a second hold of the connection lock: a database detached between the two
     answers SQLite's own error.
@@ -771,7 +771,7 @@ defmodule Xqlite.Pragma do
   rather than read are no names here either: `Xqlite.optimize/1`,
   `Xqlite.shrink_memory/1` and `Xqlite.wal_checkpoint/3` run three of them,
   and `Xqlite.query/4` runs `incremental_vacuum` and `optimize` with a mask.
-  `PRAGMA optimize` and `PRAGMA wal_checkpoint` sent without a schema act on every
+  `PRAGMA optimize` and `PRAGMA wal_checkpoint` sent without a `db_name` act on every
   attached database; `Xqlite.wal_checkpoint/3` acts on the one it is given, `"main"` by default.
 
   The name is resolved first, then the argument position. An extra argument
@@ -816,22 +816,22 @@ defmodule Xqlite.Pragma do
     with {:ok, name} <- resolve_name(key),
          {:ok, spec} <- known_spec(name),
          {:ok, options} <- merged_options(name, arg_or_opts, opts),
-         :ok <- known_schema(db, options[:db_name]) do
+         :ok <- known_db_name(db, options[:db_name]) do
       read_pragma(db, name, spec, arg_or_opts, options)
     end
   end
 
-  defp known_schema(_db, nil), do: :ok
+  defp known_db_name(_db, nil), do: :ok
 
-  defp known_schema(db, name),
-    do: db |> XqliteNIF.txn_state(to_string(name)) |> schema_answer(name)
+  defp known_db_name(db, name),
+    do: db |> XqliteNIF.txn_state(to_string(name)) |> db_name_answer(name)
 
-  defp schema_answer({:ok, _state}, _name), do: :ok
+  defp db_name_answer({:ok, _state}, _name), do: :ok
 
-  defp schema_answer({:error, {:no_such_schema, _text}}, name),
-    do: {:error, {:no_such_schema, name}}
+  defp db_name_answer({:error, {:no_such_database, _text}}, name),
+    do: {:error, {:no_such_database, name}}
 
-  defp schema_answer(error, _name), do: error
+  defp db_name_answer(error, _name), do: error
 
   # The third argument is options too when it is a keyword list, so both are
   # judged and merged before the argument position is sorted out.
@@ -1072,7 +1072,7 @@ defmodule Xqlite.Pragma do
   ## Options
 
     * `:db_name` (a string, an atom, or `nil`) - Target a specific attached
-      database schema. `"main"` and `"temp"` are built-in; other values refer
+      database. `"main"` and `"temp"` are built-in; other values refer
       to ATTACH-ed databases. Without one, a write of `journal_mode`, `locking_mode`,
       `mmap_size` or `secure_delete` goes to main and every attached database, and the
       answer tells of main alone; any other write of one database's setting goes to
@@ -1083,7 +1083,7 @@ defmodule Xqlite.Pragma do
       reason: :invalid_options}}}`, as in `get/4`. A second `:db_name` is rejected the
       same way with `reason: :duplicate_option`, writing nothing. A `:db_name` whose bytes
       are not UTF-8 is rejected the same way with `reason: :invalid_utf8`, and
-      one SQLite does not know with `{:error, {:no_such_schema, db_name}}`,
+      one SQLite does not know with `{:error, {:no_such_database, db_name}}`,
       also as in `get/4`. `busy_timeout` and `wal_autocheckpoint`, which this
       library answers from its own state, reject a `:db_name` other than
       `nil`, as `get/4` does.
@@ -1101,7 +1101,7 @@ defmodule Xqlite.Pragma do
   defp do_put(db, key_atom, val, opts) do
     with {:ok, checked} <- check_value(key_atom, val),
          {:ok, options} <- check_options(key_atom, [], opts),
-         :ok <- known_schema(db, options[:db_name]),
+         :ok <- known_db_name(db, options[:db_name]),
          {:ok, row} <-
            Xqlite.retry_busy(db, fn -> put_checked(db, key_atom, checked, options) end) do
       applied(key_atom, val, checked, row)
@@ -1110,7 +1110,7 @@ defmodule Xqlite.Pragma do
 
   defp put_checked(db, key_atom, val, opts) do
     case Keyword.get(opts, :db_name) do
-      schema when is_nil(schema) or key_atom == :foreign_keys ->
+      db_name when is_nil(db_name) or key_atom == :foreign_keys ->
         XqliteNIF.set_pragma(db, Atom.to_string(key_atom), val)
 
       db_name when key_atom in [:busy_timeout, :wal_autocheckpoint] ->

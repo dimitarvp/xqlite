@@ -33,8 +33,8 @@ defmodule Xqlite.Telemetry do
     * **Time units:** **integer nanoseconds** for every time-valued
       measurement — `monotonic_time`, `system_time`, `duration`,
       `total_duration` and `elapsed`. No `_ns` suffix on those key
-      names. Counts (`rows_returned`, `total_rows`, `pages`,
-      `retries`, `count`) ride in the same map and are not times.
+      names. Counts (`rows_returned`, `total_rows`, `wal_pages`,
+      `retries`, `ticks`) ride in the same map and are not times.
       Convert to microseconds (`/1_000`) or milliseconds
       (`/1_000_000`) at handler time.
     * **Time source:** **`System.monotonic_time(:nanosecond)`**, `system_time`
@@ -172,21 +172,21 @@ defmodule Xqlite.Telemetry do
   ### Backup, restore, serialize, deserialize
 
       [:xqlite, :backup, :start | :stop | :exception]
-        start metadata: %{conn, schema, dest_path}
-        stop metadata:  %{conn, schema, dest_path, result_class,
+        start metadata: %{conn, db_name, dest_path}
+        stop metadata:  %{conn, db_name, dest_path, result_class,
                           error_reason, byte_size}
 
       [:xqlite, :restore, :start | :stop | :exception]
-        start metadata: %{conn, schema, src_path}
-        stop metadata:  %{conn, schema, src_path, result_class, error_reason}
+        start metadata: %{conn, db_name, src_path}
+        stop metadata:  %{conn, db_name, src_path, result_class, error_reason}
 
       [:xqlite, :serialize, :start | :stop | :exception]
-        start metadata: %{conn, schema}
-        stop metadata:  %{conn, schema, result_class, error_reason, byte_size}
+        start metadata: %{conn, db_name}
+        stop metadata:  %{conn, db_name, result_class, error_reason, byte_size}
 
       [:xqlite, :deserialize, :start | :stop | :exception]
-        start metadata: %{conn, schema, read_only?, byte_size}
-        stop metadata:  %{conn, schema, read_only?, byte_size,
+        start metadata: %{conn, db_name, read_only?, byte_size}
+        stop metadata:  %{conn, db_name, read_only?, byte_size,
                           result_class, error_reason}
 
   `byte_size` is `nil` on a failed backup or serialize.
@@ -196,9 +196,9 @@ defmodule Xqlite.Telemetry do
   ### WAL checkpoint and extensions
 
       [:xqlite, :wal_checkpoint, :start | :stop | :exception]
-        start metadata: %{conn, mode, schema}
-        stop metadata:  %{conn, mode, schema, result_class, error_reason,
-                          log_pages, checkpointed_pages, busy?}
+        start metadata: %{conn, mode, db_name}
+        stop metadata:  %{conn, mode, db_name, result_class, error_reason,
+                          wal_pages, checkpointed_pages, busy?}
 
       [:xqlite, :extension, :load, :start | :stop | :exception]
         start metadata: %{conn, path, entry_point}
@@ -251,11 +251,11 @@ defmodule Xqlite.Telemetry do
         metadata:     %{conn, tag, action, db_name, table, rowid}
 
       [:xqlite, :hook, :wal]
-        measurements: %{monotonic_time, pages}
+        measurements: %{monotonic_time, wal_pages}
         metadata:     %{conn, tag, db_name}
 
       [:xqlite, :hook, :progress]
-        measurements: %{monotonic_time, count, elapsed}
+        measurements: %{monotonic_time, ticks, elapsed}
         metadata:     %{conn, tag, hook_tag}
 
       [:xqlite, :hook, :busy]
@@ -269,7 +269,8 @@ defmodule Xqlite.Telemetry do
   `:tag` (in the metadata) is the user-supplied tag from `bridge/2`
   for distinguishing connections in dashboards. `:hook_tag`, only on
   the progress event, is the tag passed to
-  `Xqlite.register_progress_hook/3`. `:elapsed` is a nanosecond count,
+  `Xqlite.register_progress_hook/3`. `:ticks` is how many runs of SQLite's progress
+  callback came before this one, so the first event holds 0. `:elapsed` is a nanosecond count,
   converted from the whole milliseconds the NIF measured with a monotonic clock, since the busy
   event's first callback for `:busy` and since the hook's registration for `:progress`.
 

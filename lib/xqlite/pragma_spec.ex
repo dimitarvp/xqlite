@@ -10,7 +10,7 @@ defmodule Xqlite.PragmaSpec do
     * `return_type` — the type of SQLite's own answer, `:int`, `:text`, `:bool` or `:list`, which
       `Xqlite.Pragma.get/4` answers in this library's terms where its moduledoc says so
     * `read_arities` — which arities support GET: `[0]`, `[1]`, `[0, 1]`, or `[]`
-    * `schema_prefix` — whether `PRAGMA db_name.pragma_name` is allowed
+    * `db_name_prefix` — whether `PRAGMA db_name.pragma_name` is allowed
     * `writable` — whether SET is supported
     * `valid_values` — pre-flight validation for SET: `Range.t()`, `[term()]`, or `nil`
     * `int_mapping` — maps raw integer GET results to atoms (e.g. `%{0 => :none}`)
@@ -19,7 +19,7 @@ defmodule Xqlite.PragmaSpec do
   @type t :: %__MODULE__{
           return_type: :int | :text | :bool | :list,
           read_arities: [0 | 1],
-          schema_prefix: boolean(),
+          db_name_prefix: boolean(),
           writable: boolean(),
           valid_values: Range.t() | [term()] | nil,
           int_mapping: %{integer() => atom() | boolean()} | nil
@@ -31,7 +31,7 @@ defmodule Xqlite.PragmaSpec do
     :valid_values,
     :int_mapping,
     read_arities: [],
-    schema_prefix: false,
+    db_name_prefix: false,
     writable: false
   ]
 end

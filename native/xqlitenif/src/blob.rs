@@ -73,15 +73,16 @@ impl Drop for XqliteBlob {
 /// `sqlite3_blob_open`.
 pub(crate) fn open(
     handle: &ResourceArc<XqliteConn>,
-    db: &str,
+    db_name: &str,
     table: &str,
     column: &str,
     row_id: i64,
     read_only: bool,
 ) -> Result<ResourceArc<XqliteBlob>, XqliteError> {
     connection::with_conn(handle, |conn| {
-        crate::schema::require_schema(conn, db)?;
-        let c_db = std::ffi::CString::new(db).map_err(|_| XqliteError::NulErrorInString)?;
+        crate::schema::require_db_name(conn, db_name)?;
+        let c_db_name =
+            std::ffi::CString::new(db_name).map_err(|_| XqliteError::NulErrorInString)?;
         let c_table =
             std::ffi::CString::new(table).map_err(|_| XqliteError::NulErrorInString)?;
         let c_column =
@@ -97,7 +98,7 @@ pub(crate) fn open(
         let rc = unsafe {
             ffi::sqlite3_blob_open(
                 raw_db,
-                c_db.as_ptr(),
+                c_db_name.as_ptr(),
                 c_table.as_ptr(),
                 c_column.as_ptr(),
                 row_id,

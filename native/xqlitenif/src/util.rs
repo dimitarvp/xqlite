@@ -73,7 +73,7 @@ impl<'a> Decoder<'a> for MaybeTextArg {
     }
 }
 
-/// A name, or the atom `:all` where SQLite reads a NULL name as every schema or
+/// A name, or the atom `:all` where SQLite reads a NULL name as every database or
 /// every table. `nil` is no name here: it raises like any other term that is
 /// no text.
 #[derive(Debug)]

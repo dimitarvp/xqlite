@@ -157,7 +157,7 @@ defmodule Xqlite.XqliteTelemetryCancelBridgeTest do
       detach(handler_id)
     end
 
-    test "wal hook bridge re-emits with db_name + pages" do
+    test "wal hook bridge re-emits with db_name + wal_pages" do
       path = tmp_db_path("bridge")
 
       # Regression: `Xqlite.open/2` applies the `wal_autocheckpoint`
@@ -173,7 +173,7 @@ defmodule Xqlite.XqliteTelemetryCancelBridgeTest do
       :ok = XqliteNIF.execute_batch(conn, "CREATE TABLE t(id INTEGER);")
 
       assert_receive {:telemetry_event, [:xqlite, :hook, :wal], measurements, metadata}, 1_000
-      assert measurements.pages >= 0
+      assert measurements.wal_pages >= 0
       assert metadata.db_name == "main"
 
       :ok = Xqlite.Telemetry.unbridge(bridge)

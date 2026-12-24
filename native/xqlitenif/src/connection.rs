@@ -138,7 +138,7 @@ pub(crate) struct XqliteConn {
     /// indirection); its address is stable for the lifetime of the
     /// resource and is what we register with SQLite at open time.
     /// Holds two `HookList`s — `cancels` (cancellable-query lifetime)
-    /// and `ticks` (per-conn, registered via `register_progress_hook`).
+    /// and `subscribers` (per-conn, registered via `register_progress_hook`).
     pub(crate) progress_dispatch: ProgressDispatch,
 }
 

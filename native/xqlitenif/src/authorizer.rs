@@ -164,7 +164,7 @@ enum BusyTimeout {
 }
 
 /// Recognise `PRAGMA busy_timeout` however it was typed. SQLite hands the
-/// callback the name as written, quotes removed, with any schema prefix
+/// callback the name as written, quotes removed, with any db_name prefix
 /// carried separately — so the compare is on the bare name's bytes and ignores
 /// ASCII case, and a value is present exactly when the statement writes.
 fn busy_timeout_action(pragma: Option<(&[u8], Option<&[u8]>)>) -> Option<BusyTimeout> {

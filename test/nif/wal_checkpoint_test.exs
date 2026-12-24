@@ -28,7 +28,7 @@ defmodule Xqlite.NIF.WalCheckpointTest do
         :ok = NIF.execute_batch(conn, "CREATE TABLE aux.t(x); INSERT INTO aux.t VALUES (1)")
         assert File.stat!(aux <> "-wal").size > 0
 
-        assert {:error, {:invalid_schema_name, ""}} = NIF.wal_checkpoint(conn, :truncate, "")
+        assert {:error, {:invalid_db_name, ""}} = NIF.wal_checkpoint(conn, :truncate, "")
         assert File.stat!(aux <> "-wal").size > 0
         {:ok, _} = NIF.query(conn, "PRAGMA wal_checkpoint(TRUNCATE)", [])
         assert File.stat!(aux <> "-wal").size == 0
@@ -39,8 +39,9 @@ defmodule Xqlite.NIF.WalCheckpointTest do
                  NIF.wal_checkpoint(conn, :bogus, "main")
       end
 
-      test "unknown schema surfaces as an error", %{conn: conn} do
-        assert {:error, {:no_such_schema, "nope"}} = NIF.wal_checkpoint(conn, :passive, "nope")
+      test "unknown db_name surfaces as an error", %{conn: conn} do
+        assert {:error, {:no_such_database, "nope"}} =
+                 NIF.wal_checkpoint(conn, :passive, "nope")
       end
     end
   end
@@ -56,10 +57,11 @@ defmodule Xqlite.NIF.WalCheckpointTest do
 
     test "every mode answers the page counts from both modules", %{conn: conn} do
       for mode <- [:passive, :full, :restart, :truncate] do
-        assert {:ok, %{log_pages: log, busy: false}} = NIF.wal_checkpoint(conn, mode, "main")
+        assert {:ok, %{wal_pages: wal_pages, busy: false}} =
+                 NIF.wal_checkpoint(conn, mode, "main")
 
         assert {:ok, %{checkpointed_pages: done}} = Xqlite.wal_checkpoint(conn, mode)
-        assert log >= 0 and done >= 0
+        assert wal_pages >= 0 and done >= 0
       end
     end
   end

@@ -191,7 +191,7 @@ pub(crate) fn text_list(term: Term<'_>) -> Result<Vec<String>, XqliteError> {
 pub(crate) fn strict_rebuild(
     conn: &Connection,
     statements: &[String],
-    schema: &str,
+    db_name: &str,
     table: &str,
     schema_version: i64,
     stored: &[String],
@@ -200,7 +200,7 @@ pub(crate) fn strict_rebuild(
         return Err(XqliteError::TransactionInProgress);
     }
     crate::progress_dispatch::require_idle(conn)?;
-    crate::schema::require_schema(conn, schema)?;
+    crate::schema::require_db_name(conn, db_name)?;
     let flag = |name: &str| conn.pragma_query_value(None, name, |row| row.get::<_, i64>(0));
     let restore = format!(
         "PRAGMA foreign_keys = {}; PRAGMA legacy_alter_table = {}",
@@ -229,9 +229,9 @@ pub(crate) fn strict_rebuild(
                 let _ = crate::transaction::rollback(conn);
             });
             statement::execute_batch(db, begin, &[], |_| Ok(()))?;
-            require_unchanged(conn, schema, table, schema_version, stored)?;
+            require_unchanged(conn, db_name, table, schema_version, stored)?;
             statements.iter().try_for_each(run)?;
-            require_strict(conn, schema, table)?;
+            require_strict(conn, db_name, table)?;
             statement::execute_batch(db, "COMMIT", &[], |_| Ok(()))?;
             DropGuard::dismiss(undo);
             Ok(())
@@ -241,8 +241,8 @@ pub(crate) fn strict_rebuild(
 }
 
 /// Read back, because a stored text can end in a comment that swallows the word STRICT.
-fn require_strict(conn: &Connection, schema: &str, table: &str) -> Result<(), XqliteError> {
-    let objects = crate::schema::list_objects(conn, Some(schema))?;
+fn require_strict(conn: &Connection, db_name: &str, table: &str) -> Result<(), XqliteError> {
+    let objects = crate::schema::list_objects(conn, Some(db_name))?;
     match objects
         .iter()
         .any(|object| object.name == table && object.strict)
@@ -259,12 +259,12 @@ fn require_strict(conn: &Connection, schema: &str, table: &str) -> Result<(), Xq
 /// are still the ones the plan was built from.
 fn require_unchanged(
     conn: &Connection,
-    schema: &str,
+    db_name: &str,
     table: &str,
     schema_version: i64,
     stored: &[String],
 ) -> Result<(), XqliteError> {
-    let quoted = crate::util::quote_identifier(schema)?;
+    let quoted = crate::util::quote_identifier(db_name)?;
     let version: i64 =
         conn.query_row(&format!("PRAGMA {quoted}.schema_version"), [], |row| {
             row.get(0)
@@ -273,7 +273,7 @@ fn require_unchanged(
         "SELECT sql FROM {quoted}.sqlite_master WHERE tbl_name = ?1 COLLATE NOCASE \
          AND sql IS NOT NULL AND type IN ('table', 'index', 'trigger')"
     );
-    let sql = match schema.eq_ignore_ascii_case("temp") {
+    let sql = match db_name.eq_ignore_ascii_case("temp") {
         true => own,
         false => {
             own + " UNION ALL SELECT sql FROM temp.sqlite_master \

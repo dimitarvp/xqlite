@@ -9,7 +9,7 @@ defmodule Xqlite.Schema.SchemaObjectInfo do
   @typedoc """
   Struct definition.
 
-  * `:schema` - Name of the schema containing the object (e.g., "main").
+  * `:db_name` - Name of the database containing the object (e.g., "main").
   * `:name` - Name of the object.
   * `:object_type` - The type of object (see `t:Types.object_type/0`).
   * `:column_count` - Number of columns (meaningful for tables/views).
@@ -17,7 +17,7 @@ defmodule Xqlite.Schema.SchemaObjectInfo do
   * `:strict` - `true` if the table was declared using `STRICT` mode, `false` otherwise.
   """
   @type t :: %__MODULE__{
-          schema: String.t(),
+          db_name: String.t(),
           name: String.t(),
           object_type: Types.object_type(),
           column_count: non_neg_integer(),
@@ -25,6 +25,6 @@ defmodule Xqlite.Schema.SchemaObjectInfo do
           strict: boolean()
         }
 
-  @enforce_keys [:schema, :name, :object_type, :column_count, :is_without_rowid, :strict]
-  defstruct [:schema, :name, :object_type, :column_count, :is_without_rowid, :strict]
+  @enforce_keys [:db_name, :name, :object_type, :column_count, :is_without_rowid, :strict]
+  defstruct [:db_name, :name, :object_type, :column_count, :is_without_rowid, :strict]
 end

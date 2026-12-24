@@ -420,8 +420,8 @@ pub(crate) enum XqliteError {
         message: String,
     },
     NoSuchObject(String),
-    NoSuchSchema(String),
-    InvalidSchemaName(String),
+    NoSuchDatabase(String),
+    InvalidDbName(String),
     NoPages,
     StrictNotApplied {
         table: String,
@@ -688,9 +688,9 @@ impl Display for XqliteError {
                 write!(f, "No such index: {message}")
             }
             XqliteError::NoSuchObject(name) => write!(f, "No such object: {name}"),
-            XqliteError::NoSuchSchema(name) => write!(f, "No such schema: {name}"),
-            XqliteError::InvalidSchemaName(name) => write!(f, "Invalid schema name: '{name}'"),
-            XqliteError::NoPages => write!(f, "The schema has no page to copy"),
+            XqliteError::NoSuchDatabase(name) => write!(f, "No such database: {name}"),
+            XqliteError::InvalidDbName(name) => write!(f, "Invalid database name: '{name}'"),
+            XqliteError::NoPages => write!(f, "The database has no page to copy"),
             XqliteError::StrictNotApplied { table } => write!(f, "Not STRICT: {table}"),
             XqliteError::TableChanged { table } => write!(f, "Table changed: {table}"),
             XqliteError::TableExists { name: _, message } => {
@@ -994,10 +994,8 @@ impl Encoder for XqliteError {
                 (atoms::no_such_index(), name).encode(env)
             }
             XqliteError::NoSuchObject(name) => (atoms::no_such_object(), name).encode(env),
-            XqliteError::NoSuchSchema(name) => (atoms::no_such_schema(), name).encode(env),
-            XqliteError::InvalidSchemaName(name) => {
-                (atoms::invalid_schema_name(), name).encode(env)
-            }
+            XqliteError::NoSuchDatabase(name) => (atoms::no_such_database(), name).encode(env),
+            XqliteError::InvalidDbName(name) => (atoms::invalid_db_name(), name).encode(env),
             XqliteError::NoPages => atoms::no_pages().encode(env),
             XqliteError::StrictNotApplied { table } => {
                 match map_new(env).map_put(atoms::table(), table) {

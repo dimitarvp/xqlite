@@ -8,7 +8,7 @@
 //!   cancellable query via `cancel::ProgressHandlerGuard`. Each
 //!   cancellable call registers one subscriber per token; OR-semantics
 //!   on signal.
-//! * **Tick observers** (`ticks`) — long-lived, registered via
+//! * **Progress subscribers** (`subscribers`) — long-lived, registered via
 //!   `register_progress_hook` NIF. Each fires `{:xqlite_progress, …}`
 //!   to a pid every `every_n` callback invocations.
 //!
@@ -79,7 +79,7 @@ impl CancelSubscriber {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct TickSubscriber {
+pub(crate) struct ProgressSubscriber {
     pub(crate) subscriber: HookSubscriber,
     pub(crate) every_n: u32,
     /// Counts how many times *this* subscriber's branch in the C
@@ -90,7 +90,7 @@ pub(crate) struct TickSubscriber {
     pub(crate) install_instant: Instant,
 }
 
-impl TickSubscriber {
+impl ProgressSubscriber {
     /// `every_n` must be >= 1; callers validate at the NIF boundary.
     pub(crate) fn new(subscriber: HookSubscriber, every_n: u32) -> Self {
         Self {
@@ -107,7 +107,7 @@ impl TickSubscriber {
 #[derive(Debug, Default)]
 pub(crate) struct ProgressDispatch {
     pub(crate) cancels: HookList<CancelSubscriber>,
-    pub(crate) ticks: HookList<TickSubscriber>,
+    pub(crate) subscribers: HookList<ProgressSubscriber>,
     db: AtomicPtr<ffi::sqlite3>,
     /// The live guard's count of the connection's mid-run statements, taken
     /// when it registered its tokens, the statement its call steps left out.
@@ -118,7 +118,7 @@ impl ProgressDispatch {
     pub(crate) const fn new() -> Self {
         Self {
             cancels: HookList::new(),
-            ticks: HookList::new(),
+            subscribers: HookList::new(),
             db: AtomicPtr::new(std::ptr::null_mut()),
             busy_before: AtomicUsize::new(0),
         }
@@ -250,10 +250,10 @@ unsafe extern "C" fn progress_dispatch_callback(user_data: *mut c_void) -> c_int
             return 1;
         }
 
-        if !dispatch.ticks.is_empty() {
+        if !dispatch.subscribers.is_empty() {
             // SAFETY: see above.
             unsafe {
-                dispatch.ticks.for_each_snapshot(|entry| {
+                dispatch.subscribers.for_each_snapshot(|entry| {
                     let n = entry.state.count.fetch_add(1, Ordering::Relaxed);
                     if n.is_multiple_of(entry.state.every_n as u64) {
                         let elapsed_ms =
@@ -261,7 +261,7 @@ unsafe extern "C" fn progress_dispatch_callback(user_data: *mut c_void) -> c_int
                         let to = &entry.state.subscriber;
                         hook_util::send_hook_message(to, atoms::xqlite_progress(), |env| {
                             [
-                                (atoms::callback_count(), enif_make_int64(env, n as i64)),
+                                (atoms::ticks(), enif_make_int64(env, n as i64)),
                                 (atoms::elapsed_ms(), enif_make_int64(env, elapsed_ms)),
                             ]
                         });

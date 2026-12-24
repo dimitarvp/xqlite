@@ -40,7 +40,7 @@ counts).
 * **Time units:** every time-valued measurement — `monotonic_time`,
   `system_time`, `duration`, `total_duration`, `elapsed` — is an
   integer **nanosecond** count. Convert at handler time (`/1_000` for
-  µs, `/1_000_000` for ms). Counts such as `rows_returned`, `pages`
+  µs, `/1_000_000` for ms). Counts such as `rows_returned`, `wal_pages`
   and `retries` ride in the same map and are not times.
 * **Time source:** `System.monotonic_time(:nanosecond)` for every
   measurement but `system_time`, which is
@@ -75,11 +75,11 @@ measurement and metadata key. A `:*` below stands for the span's
 | `[:xqlite, :stream, :open, :*]` | `Xqlite.stream/4` opens a NIF stream | `:batch_size`, `:type_extensions_count`, `:cancellable?` |
 | `[:xqlite, :stream, :fetch]` | every batch (potentially thousands per stream) | `:stream_handle`, `:done?` |
 | `[:xqlite, :stream, :close]` | stream consumed / dropped | `:stream_handle`, `:reason` (`:drained` / `:halted` / `:errored`), `:close_error` (only when the close itself failed) |
-| `[:xqlite, :backup, :*]` | `Xqlite.backup/3` | `:schema`, `:dest_path`, `:byte_size` |
-| `[:xqlite, :restore, :*]` | `Xqlite.restore/3` | `:schema`, `:src_path` |
-| `[:xqlite, :wal_checkpoint, :*]` | `Xqlite.wal_checkpoint/3` | `:schema`, `:mode`, `:log_pages`, `:checkpointed_pages`, `:busy?` |
-| `[:xqlite, :serialize, :*]` | `Xqlite.serialize/2` | `:schema`, `:byte_size` |
-| `[:xqlite, :deserialize, :*]` | `Xqlite.deserialize/4` | `:schema`, `:read_only?`, `:byte_size` |
+| `[:xqlite, :backup, :*]` | `Xqlite.backup/3` | `:db_name`, `:dest_path`, `:byte_size` |
+| `[:xqlite, :restore, :*]` | `Xqlite.restore/3` | `:db_name`, `:src_path` |
+| `[:xqlite, :wal_checkpoint, :*]` | `Xqlite.wal_checkpoint/3` | `:db_name`, `:mode`, `:wal_pages`, `:checkpointed_pages`, `:busy?` |
+| `[:xqlite, :serialize, :*]` | `Xqlite.serialize/2` | `:db_name`, `:byte_size` |
+| `[:xqlite, :deserialize, :*]` | `Xqlite.deserialize/4` | `:db_name`, `:read_only?`, `:byte_size` |
 | `[:xqlite, :extension, :load, :*]` | `Xqlite.load_extension/3` | `:path`, `:entry_point` |
 | `[:xqlite, :extension, :enable / :disable]` | `Xqlite.enable_load_extension/1`, `disable_load_extension/1` | `:conn` |
 | `[:xqlite, :cancel, :token_created]` | `Xqlite.create_cancel_token/0` | `:token` |
@@ -103,8 +103,8 @@ a start nor a stop:
   an unknown or repeated key, an element that is no `{key, value}` pair, a
   `:type_extensions` value that is no proper list of extension modules, and
   a `:read_only` or `:entry_point` of the wrong type;
-- on `wal_checkpoint/3`, a mode other than the four and a schema that is
-  no string.
+- on `wal_checkpoint/3`, a mode other than the four and a `db_name` that
+  is no string.
 
 `open/2` and `open_in_memory/1` judge their options inside the span, and
 so do the other option values of the functions above (`:cancel_tokens`,
@@ -140,8 +140,8 @@ per-connection, so it takes no `conn`.
 | `[:xqlite, :hook, :commit]` | a transaction commits on the bridged connection | `:conn`, `:tag` |
 | `[:xqlite, :hook, :rollback]` | a transaction rolls back, also when closing the connection ends it | `:conn`, `:tag` |
 | `[:xqlite, :hook, :update]` | SQLite reports a row change to the update hook (`XqliteNIF.register_update_hook/3` says which it does not) | `:conn`, `:tag`, `:action`, `:db_name`, `:table`, `:rowid`; `:db_name` and `:table` hold the names' bytes, which need not be UTF-8: a handler that treats them as strings checks them first (`String.valid?/1`), since the `telemetry` library detaches a handler that raises |
-| `[:xqlite, :hook, :wal]` | a commit appends frames to the WAL | `:conn`, `:tag`, `:db_name`, the name's bytes, which need not be UTF-8 (check it as for `:update`); measurement `pages` |
-| `[:xqlite, :hook, :progress]` | once per `every_n` runs of SQLite's progress callback | `:conn`, `:tag`, `:hook_tag`; measurements `count`, `elapsed` |
+| `[:xqlite, :hook, :wal]` | a commit appends frames to the WAL | `:conn`, `:tag`, `:db_name`, the name's bytes, which need not be UTF-8 (check it as for `:update`); measurement `wal_pages` |
+| `[:xqlite, :hook, :progress]` | once per `every_n` runs of SQLite's progress callback | `:conn`, `:tag`, `:hook_tag`; measurements `ticks` (the runs before this one, 0 in the first event), `elapsed` |
 | `[:xqlite, :hook, :busy]` | a call on the connection waiting for a lock another connection holds retries, once per retry | `:conn`, `:tag`; measurements `retries`, `elapsed` |
 | `[:xqlite, :hook, :log]` | SQLite writes a diagnostic (global) | `:tag`, `:code`, `:base_code`, `:message`, the bytes SQLite wrote, which need not be UTF-8 (check it as for `:update`) |
 

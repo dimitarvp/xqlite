@@ -48,7 +48,7 @@ defmodule Xqlite.SchemaIntrospectionTest do
         expected_objects =
           [
             %Schema.SchemaObjectInfo{
-              schema: "main",
+              db_name: "main",
               name: "categories",
               object_type: :table,
               column_count: 3,
@@ -56,7 +56,7 @@ defmodule Xqlite.SchemaIntrospectionTest do
               strict: false
             },
             %Schema.SchemaObjectInfo{
-              schema: "main",
+              db_name: "main",
               name: "items",
               object_type: :table,
               column_count: 3,
@@ -64,7 +64,7 @@ defmodule Xqlite.SchemaIntrospectionTest do
               strict: false
             },
             %Schema.SchemaObjectInfo{
-              schema: "main",
+              db_name: "main",
               name: "person_view",
               object_type: :view,
               column_count: 2,
@@ -72,7 +72,7 @@ defmodule Xqlite.SchemaIntrospectionTest do
               strict: false
             },
             %Schema.SchemaObjectInfo{
-              schema: "main",
+              db_name: "main",
               name: "user_items",
               object_type: :table,
               column_count: 3,
@@ -80,7 +80,7 @@ defmodule Xqlite.SchemaIntrospectionTest do
               strict: false
             },
             %Schema.SchemaObjectInfo{
-              schema: "main",
+              db_name: "main",
               name: "users",
               object_type: :table,
               column_count: 6,
@@ -447,16 +447,16 @@ defmodule Xqlite.SchemaIntrospectionTest do
         end
       end
 
-      property "a schema name SQLite does not know is rejected by every function", %{
+      property "a db_name SQLite does not know is rejected by every function", %{
         conn: conn
       } do
-        path = tmp_db_path("unknown_schema")
+        path = tmp_db_path("unknown_db_name")
 
         check all(name <- object_name(~w(main temp aux)), max_runs: 2000) do
-          rejected = {:error, {:no_such_schema, name}}
+          rejected = {:error, {:no_such_database, name}}
           sql = "PRAGMA #{quote_name(name)}.schema_version"
           attached? = match?({:ok, _}, NIF.query(conn, sql, []))
-          rejections = conn |> schema_answers(name) |> Enum.map(&(&1 == rejected))
+          rejections = conn |> db_name_answers(name) |> Enum.map(&(&1 == rejected))
           assert rejections == List.duplicate(not attached?, 8)
           unattached = if attached?, do: [], else: unattached_answers(conn, name, path)
           assert Enum.uniq(unattached) in [[], [rejected]]
@@ -465,10 +465,10 @@ defmodule Xqlite.SchemaIntrospectionTest do
         refute File.exists?(path)
       end
 
-      test "an empty schema name is rejected by every function that takes one", %{conn: conn} do
-        path = tmp_db_path("empty_schema")
-        answers = schema_answers(conn, "") ++ unattached_answers(conn, "", path)
-        assert Enum.uniq(answers) == [{:error, {:invalid_schema_name, ""}}]
+      test "an empty db_name is rejected by every function that takes one", %{conn: conn} do
+        path = tmp_db_path("empty_db_name")
+        answers = db_name_answers(conn, "") ++ unattached_answers(conn, "", path)
+        assert Enum.uniq(answers) == [{:error, {:invalid_db_name, ""}}]
         refute File.exists?(path)
       end
 
@@ -489,7 +489,7 @@ defmodule Xqlite.SchemaIntrospectionTest do
       test "the listing takes :all or any case of a name; nil is no name", %{conn: conn} do
         assert {:ok, all} = NIF.schema_list_objects(conn, :all)
         assert {:ok, main} = NIF.schema_list_objects(conn, "MAIN")
-        assert main |> Enum.map(& &1.schema) |> Enum.uniq() == ["main"]
+        assert main |> Enum.map(& &1.db_name) |> Enum.uniq() == ["main"]
         assert length(all) > length(main) and Enum.any?(all, &(&1.name == "at"))
         assert_raise ArgumentError, fn -> NIF.txn_state(conn, nil) end
         assert_raise ArgumentError, fn -> NIF.wal_checkpoint(conn, :passive, nil) end
@@ -499,14 +499,14 @@ defmodule Xqlite.SchemaIntrospectionTest do
         end
       end
 
-      test "a schema name is judged with no SQL, temp before its first use included" do
+      test "a db_name is judged with no SQL, temp before its first use included" do
         assert {:ok, c} = NIF.open_in_memory(":memory:")
         assert {:ok, :none} = NIF.txn_state(c, "temp")
         assert :ok = Xqlite.set_authorizer(c, [:pragma])
         assert {:ok, :none} = NIF.txn_state(c, "MAIN")
-        assert {:error, {:no_such_schema, :no}} = Pragma.get(c, :cache_size, db_name: :no)
+        assert {:error, {:no_such_database, :no}} = Pragma.get(c, :cache_size, db_name: :no)
 
-        assert {:error, {:no_such_schema, "no"}} =
+        assert {:error, {:no_such_database, "no"}} =
                  Pragma.put(c, :cache_size, {:pages, 1}, db_name: "no")
       end
 
@@ -599,7 +599,7 @@ defmodule Xqlite.SchemaIntrospectionTest do
     ]
   end
 
-  defp schema_answers(conn, name) do
+  defp db_name_answers(conn, name) do
     [
       Xqlite.txn_state(conn, name),
       Xqlite.wal_checkpoint(conn, :passive, name),

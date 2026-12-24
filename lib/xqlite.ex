@@ -11,10 +11,10 @@ defmodule Xqlite do
   `{:error, reason}`, with the reason saying what was wrong. Three
   exceptions: a parameter list that is no list answers
   `{:error, {:expected_list, _}}`, on `bind/3` as on the functions that run
-  SQL; `txn_state/2` and `wal_checkpoint/3` answer a schema of the wrong
-  type, `nil` included, with `{:error, {:invalid_schema_name, schema}}`; and
+  SQL; `txn_state/2` and `wal_checkpoint/3` answer a `db_name` of the wrong
+  type, `nil` included, with `{:error, {:invalid_db_name, db_name}}`; and
   `cancel_operation/1` answers a term that is no cancel token with
-  `{:error, {:invalid_cancel_tokens, _}}`. How a schema name of the right
+  `{:error, {:invalid_cancel_tokens, _}}`. How a `db_name` of the right
   type is judged is in `XqliteNIF`'s moduledoc.
 
   An option argument is judged whole before anything runs, and anything wrong in it is an
@@ -178,7 +178,7 @@ defmodule Xqlite do
   `:table_exists` and `:index_exists` carry the name SQLite itself printed,
   not the sentence around it. SQLite writes that name in two ways and the
   payload keeps whichever one it chose: the "no such" pair print the
-  resolved name with its quotes stripped and keep a schema qualifier when
+  resolved name with its quotes stripped and keep a database qualifier when
   the statement named one (`"main.people"`), while the "already exists" pair
   never carry a qualifier — `:table_exists` echoes the identifier exactly as
   the statement wrote it, quotes included, and `:index_exists` prints the
@@ -229,7 +229,7 @@ defmodule Xqlite do
 
   Two of them are about a binary handed in where text was meant, one byte
   apart. `:invalid_utf8_in_string` is a binary whose bytes are not UTF-8 —
-  SQL text, a file path, a schema or an object name — rejected on the way in,
+  SQL text, a file path, a database or an object name — rejected on the way in,
   before SQLite is asked anything. `:null_byte_in_string` is text that is
   UTF-8 but holds a NUL byte: SQLite's tokenizer would stop at the NUL and
   read a shorter statement than we built.
@@ -425,7 +425,7 @@ defmodule Xqlite do
              }}
           | {:invalid_pragma_name, term()}
           | {:invalid_pragma_value, %{pragma: atom(), value: term()}}
-          | {:invalid_schema_name, term()}
+          | {:invalid_db_name, term()}
           | {:invalid_transaction_mode, term()}
           | {:invalid_type_extensions, list_refusal()}
           | {:json_encode_failed, %{reason: Exception.t()}}
@@ -433,7 +433,7 @@ defmodule Xqlite do
           | {:missing_parameter, %{index: pos_integer(), name: String.t() | nil}}
           | {:no_such_index, String.t() | atom() | integer()}
           | {:no_such_object, String.t()}
-          | {:no_such_schema, String.t() | atom()}
+          | {:no_such_database, String.t() | atom()}
           | {:no_such_table, String.t() | atom() | integer()}
           | {:non_finite, :nan | :negative_nan | :infinity | :negative_infinity}
           | {:not_a_plain_table, %{table: String.t(), type: Xqlite.Schema.Types.object_type()}}
@@ -532,7 +532,7 @@ defmodule Xqlite do
           | {:xqlite_busy,
              %{retries: non_neg_integer(), elapsed_ms: non_neg_integer(), tag: atom()}}
           | {:xqlite_progress,
-             %{callback_count: non_neg_integer(), elapsed_ms: non_neg_integer(), tag: atom()}}
+             %{ticks: non_neg_integer(), elapsed_ms: non_neg_integer(), tag: atom()}}
 
   @doc """
   Opens a database connection with opinionated defaults and validated options.
@@ -848,7 +848,7 @@ defmodule Xqlite do
   rule on the values.
 
   The name resolves the way SQLite resolves an unqualified name: the `temp`
-  schema first, then `main`, then the attached databases in attach order,
+  database first, then `main`, then the attached databases in attach order,
   with ASCII case folded and no other letter — `"PEOPLE"` finds a table
   stored as `people`, `"ÄPFEL"` does not find one stored as `äpfel`.
 
@@ -875,8 +875,8 @@ defmodule Xqlite do
   # SQLite resolves an unqualified name in `temp` before `main`, and in `main`
   # before the attached databases in attach order — the order PRAGMA table_list
   # reports them in — comparing names with ASCII case folded and no other
-  # letter. The columns are read from the object that resolved, schema
-  # qualified, and every statement the rebuild issues names that schema, so
+  # letter. The columns are read from the object that resolved, database
+  # qualified, and every statement the rebuild issues names that database, so
   # the checks and the rebuild cannot disagree about which table they see.
   defp strict_target(conn, table) do
     with :ok <- reject_nul_byte(table),
@@ -910,11 +910,11 @@ defmodule Xqlite do
 
   defp resolved_object([], table), do: {:error, {:no_such_table, table}}
 
-  defp resolved_object(matches, _table), do: {:ok, Enum.min_by(matches, &schema_rank/1)}
+  defp resolved_object(matches, _table), do: {:ok, Enum.min_by(matches, &db_name_rank/1)}
 
-  defp schema_rank(%Xqlite.Schema.SchemaObjectInfo{schema: "temp"}), do: 0
-  defp schema_rank(%Xqlite.Schema.SchemaObjectInfo{schema: "main"}), do: 1
-  defp schema_rank(_object), do: 2
+  defp db_name_rank(%Xqlite.Schema.SchemaObjectInfo{db_name: "temp"}), do: 0
+  defp db_name_rank(%Xqlite.Schema.SchemaObjectInfo{db_name: "main"}), do: 1
+  defp db_name_rank(_object), do: 2
 
   defp reject_non_plain_table(%Xqlite.Schema.SchemaObjectInfo{object_type: :table}, _table),
     do: :ok
@@ -1009,9 +1009,9 @@ defmodule Xqlite do
   and no statement runs at all.
 
   The name resolves the way SQLite resolves an unqualified name — the `temp`
-  schema first, then `main`, then the attached databases in attach order,
+  database first, then `main`, then the attached databases in attach order,
   with ASCII case folded and no other letter — and the rebuild runs in the
-  schema the table was found in, under the spelling stored there.
+  database the table was found in, under the spelling stored there.
 
   Objects that are not plain tables — views, virtual tables and the shadow
   tables that hold a virtual table's storage — return
@@ -1022,7 +1022,7 @@ defmodule Xqlite do
 
   The rebuild puts back everything SQLite hangs off a table: the rowids, gaps
   included; the indexes; the triggers, a `TEMP` trigger — which lives in the
-  `temp` schema, not in the table's — included; and the views that read the
+  `temp` database, not in the table's — included; and the views that read the
   table keep answering. The rows of child tables are left alone:
   `PRAGMA foreign_keys` is switched off for the rebuild, so dropping the
   original runs no `ON DELETE` action, and `PRAGMA legacy_alter_table` is
@@ -1042,7 +1042,7 @@ defmodule Xqlite do
   `{:error, :statement_mid_run}` and change nothing, since the
   rebuild's rollback could undo that statement's write: finish, reset or close
   it first. Two more rejections come before any statement runs: an existing
-  `<table>_xqlite_strict_rebuild` in the same schema returns
+  `<table>_xqlite_strict_rebuild` in the same database returns
   `{:error, {:table_exists, name}}`, and a table declaring all three of
   `rowid`, `_rowid_` and `oid` as columns without one of them being the
   `INTEGER PRIMARY KEY` alias returns `{:error, {:rowid_shadowed, table}}`,
@@ -1079,17 +1079,21 @@ defmodule Xqlite do
     do: :ok
 
   defp convert_to_strict(conn, object, columns) do
-    with {:ok, version} <- schema_version(conn, object.schema),
+    with {:ok, version} <- schema_version(conn, object.db_name),
          {:ok, violations} <- strict_violations(conn, object.name, columns),
          :ok <- reject_violations(violations),
-         {:ok, create_sql} <- table_create_sql(conn, object.schema, object.name) do
-      rebuild_as_strict(conn, object.schema, object.name, version, create_sql)
+         {:ok, create_sql} <- table_create_sql(conn, object.db_name, object.name) do
+      rebuild_as_strict(conn, object.db_name, object.name, version, create_sql)
     end
   end
 
   # Read first: a column dropped and added back while the plan is read moves only this.
-  defp schema_version(conn, schema) do
-    case XqliteNIF.query(conn, "PRAGMA #{Xqlite.Pragma.quote_name(schema)}.schema_version", []) do
+  defp schema_version(conn, db_name) do
+    case XqliteNIF.query(
+           conn,
+           "PRAGMA #{Xqlite.Pragma.quote_name(db_name)}.schema_version",
+           []
+         ) do
       {:ok, %{rows: [[version]]}} when is_integer(version) ->
         {:ok, version}
 
@@ -1106,9 +1110,9 @@ defmodule Xqlite do
 
   defp reject_violations(violations), do: {:error, {:strict_violations, violations}}
 
-  defp table_create_sql(conn, schema, table) do
+  defp table_create_sql(conn, db_name, table) do
     sql =
-      "SELECT sql FROM #{Xqlite.Pragma.quote_name(schema)}.sqlite_master " <>
+      "SELECT sql FROM #{Xqlite.Pragma.quote_name(db_name)}.sqlite_master " <>
         "WHERE type='table' AND name=?"
 
     case XqliteNIF.query(conn, sql, [table]) do
@@ -1119,9 +1123,9 @@ defmodule Xqlite do
   end
 
   defp get_typed_columns(conn, object, table) do
-    schema = Xqlite.Pragma.quote_name(object.schema)
+    db_name = Xqlite.Pragma.quote_name(object.db_name)
     name = Xqlite.Pragma.quote_name(object.name)
-    sql = "PRAGMA #{schema}.table_info(#{name})"
+    sql = "PRAGMA #{db_name}.table_info(#{name})"
 
     case XqliteNIF.query(conn, sql, []) do
       {:ok, %{rows: []}} -> {:error, {:no_such_table, table}}
@@ -1156,14 +1160,14 @@ defmodule Xqlite do
   defp strict_allowed_types(:blob), do: ["blob", "null"]
   defp strict_allowed_types(:any), do: ["integer", "real", "text", "blob", "null"]
 
-  # Every name the rebuild writes carries the schema the table was resolved in,
+  # Every name the rebuild writes carries the database the table was resolved in,
   # except the `RENAME TO` target: SQLite takes a bare name there and calls a
   # qualified one a syntax error.
-  defp rebuild_as_strict(conn, schema, table, version, original_create_sql) do
+  defp rebuild_as_strict(conn, db_name, table, version, original_create_sql) do
     with :ok <- reject_open_transaction(conn),
-         :ok <- reject_tmp_collision(conn, schema, tmp_table_name(table)),
-         {:ok, statements, stored} <- rebuild_plan(conn, schema, table, original_create_sql) do
-      XqliteNIF.strict_rebuild(conn, statements, schema, table, version, stored)
+         :ok <- reject_tmp_collision(conn, db_name, tmp_table_name(table)),
+         {:ok, statements, stored} <- rebuild_plan(conn, db_name, table, original_create_sql) do
+      XqliteNIF.strict_rebuild(conn, statements, db_name, table, version, stored)
     end
   end
 
@@ -1178,9 +1182,9 @@ defmodule Xqlite do
   end
 
   # A trigger's name never collides with a table's; every other object's does.
-  defp reject_tmp_collision(conn, schema, tmp_name) do
+  defp reject_tmp_collision(conn, db_name, tmp_name) do
     sql =
-      "SELECT 1 FROM #{Xqlite.Pragma.quote_name(schema)}.sqlite_master " <>
+      "SELECT 1 FROM #{Xqlite.Pragma.quote_name(db_name)}.sqlite_master " <>
         "WHERE name=? AND type<>'trigger'"
 
     case XqliteNIF.query(conn, sql, [tmp_name]) do
@@ -1190,18 +1194,18 @@ defmodule Xqlite do
     end
   end
 
-  defp rebuild_plan(conn, schema, table, original_create_sql) do
-    with {:ok, columns} <- copy_column_list(conn, schema, table),
-         {:ok, saved} <- saved_object_sqls(conn, schema, table),
+  defp rebuild_plan(conn, db_name, table, original_create_sql) do
+    with {:ok, columns} <- copy_column_list(conn, db_name, table),
+         {:ok, saved} <- saved_object_sqls(conn, db_name, table),
          {:ok, replays, saved_texts} <- plan_replays(saved) do
-      statements = rebuild_statements(schema, table, original_create_sql, columns)
+      statements = rebuild_statements(db_name, table, original_create_sql, columns)
       {:ok, statements ++ replays, [original_create_sql | saved_texts]}
     end
   end
 
-  defp rebuild_statements(schema, table, original_create_sql, columns) do
-    qualified_table = qualified_name(schema, table)
-    qualified_tmp = qualified_name(schema, tmp_table_name(table))
+  defp rebuild_statements(db_name, table, original_create_sql, columns) do
+    qualified_table = qualified_name(db_name, table)
+    qualified_tmp = qualified_name(db_name, tmp_table_name(table))
 
     [
       strict_create_sql(original_create_sql, qualified_tmp),
@@ -1211,8 +1215,8 @@ defmodule Xqlite do
     ]
   end
 
-  defp qualified_name(schema, name) do
-    Xqlite.Pragma.quote_name(schema) <> "." <> Xqlite.Pragma.quote_name(name)
+  defp qualified_name(db_name, name) do
+    Xqlite.Pragma.quote_name(db_name) <> "." <> Xqlite.Pragma.quote_name(name)
   end
 
   defp strict_create_sql(create_sql, tmp_name) do
@@ -1235,7 +1239,7 @@ defmodule Xqlite do
   end
 
   # sqlite_master keeps the CREATE TABLE statement exactly as it was written,
-  # minus the schema qualifier, which SQLite strips before storing it. So the
+  # minus the database qualifier, which SQLite strips before storing it. So the
   # table's own name token can be bare, "double-quoted", `backticked` or
   # [bracketed] and nothing else. The row was selected by name, so that token
   # is this table's by construction: replacing it needs no pattern built from
@@ -1312,16 +1316,16 @@ defmodule Xqlite do
   defp ends_bare_name?(byte),
     do: byte in [" ", "\t", "\n", "\r", "\f", "\v", "(", ")", ",", "."]
 
-  defp copy_column_list(conn, schema, table) do
-    with {:ok, info} <- table_info_rows(conn, schema, table),
-         {:ok, names} <- copy_names(conn, schema, table, info) do
+  defp copy_column_list(conn, db_name, table) do
+    with {:ok, info} <- table_info_rows(conn, db_name, table),
+         {:ok, names} <- copy_names(conn, db_name, table, info) do
       {:ok, Enum.map_join(names, ", ", &Xqlite.Pragma.quote_name/1)}
     end
   end
 
-  defp table_info_rows(conn, schema, table) do
+  defp table_info_rows(conn, db_name, table) do
     sql =
-      "PRAGMA #{Xqlite.Pragma.quote_name(schema)}.table_info(#{Xqlite.Pragma.quote_name(table)})"
+      "PRAGMA #{Xqlite.Pragma.quote_name(db_name)}.table_info(#{Xqlite.Pragma.quote_name(table)})"
 
     case XqliteNIF.query(conn, sql, []) do
       {:ok, %{rows: rows}} -> {:ok, rows}
@@ -1329,12 +1333,12 @@ defmodule Xqlite do
     end
   end
 
-  defp copy_names(conn, schema, table, info) do
+  defp copy_names(conn, db_name, table, info) do
     names = Enum.flat_map(info, &column_name/1)
 
     case unshadowed_rowid_name(names) do
       {:ok, rowid_name} -> {:ok, [rowid_name | names]}
-      :error -> aliased_copy_names(conn, schema, table, names, info)
+      :error -> aliased_copy_names(conn, db_name, table, names, info)
     end
   end
 
@@ -1350,8 +1354,8 @@ defmodule Xqlite do
     end
   end
 
-  defp aliased_copy_names(conn, schema, table, names, info) do
-    with {:ok, aliased} <- rowid_alias?(conn, schema, table, info) do
+  defp aliased_copy_names(conn, db_name, table, names, info) do
+    with {:ok, aliased} <- rowid_alias?(conn, db_name, table, info) do
       copy_names_or_refusal(aliased, names, table)
     end
   end
@@ -1362,15 +1366,15 @@ defmodule Xqlite do
   # An INTEGER PRIMARY KEY is the rowid itself and gets no index, while
   # `INT PRIMARY KEY` and `INTEGER PRIMARY KEY DESC` are ordinary keys with
   # one — a difference `table_info` alone does not show.
-  defp rowid_alias?(conn, schema, table, info) do
-    with {:ok, rows} <- index_list_rows(conn, schema, table) do
+  defp rowid_alias?(conn, db_name, table, info) do
+    with {:ok, rows} <- index_list_rows(conn, db_name, table) do
       {:ok, integer_primary_key?(info) and not Enum.any?(rows, &primary_key_index?/1)}
     end
   end
 
-  defp index_list_rows(conn, schema, table) do
+  defp index_list_rows(conn, db_name, table) do
     sql =
-      "PRAGMA #{Xqlite.Pragma.quote_name(schema)}.index_list(#{Xqlite.Pragma.quote_name(table)})"
+      "PRAGMA #{Xqlite.Pragma.quote_name(db_name)}.index_list(#{Xqlite.Pragma.quote_name(table)})"
 
     case XqliteNIF.query(conn, sql, []) do
       {:ok, %{rows: rows}} -> {:ok, rows}
@@ -1388,10 +1392,10 @@ defmodule Xqlite do
   defp primary_key_index?([_seq, _name, _unique, "pk" | _rest]), do: true
   defp primary_key_index?(_row), do: false
 
-  defp saved_object_sqls(conn, schema, table) do
-    with {:ok, indexes} <- object_sqls(conn, schema, table, "index"),
-         {:ok, triggers} <- object_sqls(conn, schema, table, "trigger"),
-         {:ok, temp_triggers} <- temp_trigger_sqls(conn, schema, table) do
+  defp saved_object_sqls(conn, db_name, table) do
+    with {:ok, indexes} <- object_sqls(conn, db_name, table, "index"),
+         {:ok, triggers} <- object_sqls(conn, db_name, table, "trigger"),
+         {:ok, temp_triggers} <- temp_trigger_sqls(conn, db_name, table) do
       {:ok, indexes ++ triggers ++ temp_triggers}
     end
   end
@@ -1399,56 +1403,58 @@ defmodule Xqlite do
   # A TEMP trigger on the name lives in `temp`, and the DROP deletes only the
   # table's own, so a replay into `temp` skips one it left (`IF NOT EXISTS`).
   defp temp_trigger_sqls(_conn, "temp", _table), do: {:ok, []}
-  defp temp_trigger_sqls(conn, _schema, table), do: object_sqls(conn, "temp", table, "trigger")
 
-  defp object_sqls(conn, schema, table, type) do
+  defp temp_trigger_sqls(conn, _db_name, table),
+    do: object_sqls(conn, "temp", table, "trigger")
+
+  defp object_sqls(conn, db_name, table, type) do
     sql =
-      "SELECT sql FROM #{Xqlite.Pragma.quote_name(schema)}.sqlite_master " <>
+      "SELECT sql FROM #{Xqlite.Pragma.quote_name(db_name)}.sqlite_master " <>
         "WHERE type=? AND tbl_name=? COLLATE NOCASE AND sql IS NOT NULL"
 
     case XqliteNIF.query(conn, sql, [type, table]) do
-      {:ok, %{rows: rows}} -> saved_sqls(rows, schema, [])
+      {:ok, %{rows: rows}} -> saved_sqls(rows, db_name, [])
       {:error, _} = err -> err
     end
   end
 
-  defp saved_sqls([], _schema, acc), do: {:ok, Enum.reverse(acc)}
+  defp saved_sqls([], _db_name, acc), do: {:ok, Enum.reverse(acc)}
 
-  defp saved_sqls([[sql] | rest], schema, acc) when is_binary(sql),
-    do: saved_sqls(rest, schema, [{schema, sql} | acc])
+  defp saved_sqls([[sql] | rest], db_name, acc) when is_binary(sql),
+    do: saved_sqls(rest, db_name, [{db_name, sql} | acc])
 
-  defp saved_sqls([row | _rest], _schema, _acc),
+  defp saved_sqls([row | _rest], _db_name, _acc),
     do:
       {:error,
        {:schema_parsing_error, %{context: "sqlite_master", unexpected_value: inspect(row)}}}
 
   defp plan_replays([]), do: {:ok, [], []}
 
-  defp plan_replays([{schema, sql} | rest]) do
-    with {:ok, qualified} <- qualify_object_sql(schema, sql),
+  defp plan_replays([{db_name, sql} | rest]) do
+    with {:ok, qualified} <- qualify_object_sql(db_name, sql),
          {:ok, replays, saved_texts} <- plan_replays(rest) do
       {:ok, [qualified | replays], [sql | saved_texts]}
     end
   end
 
-  # SQLite strips the schema qualifier, `TEMP` and `IF NOT EXISTS` before
+  # SQLite strips the database qualifier, `TEMP` and `IF NOT EXISTS` before
   # storing, so a qualifier put in front of the stored name token — never over
   # it — replays the object where it was and stores the same bytes again.
-  defp qualify_object_sql(schema, sql) do
+  defp qualify_object_sql(db_name, sql) do
     case Regex.run(~r/^\s*CREATE\s+(?:UNIQUE\s+)?(?:INDEX|TRIGGER)\s+/i, sql) do
       [prefix] ->
-        {:ok, insert_schema_qualifier(sql, prefix, schema)}
+        {:ok, insert_db_name_qualifier(sql, prefix, db_name)}
 
       _no_match ->
         {:error, {:schema_parsing_error, %{context: "sqlite_master", unexpected_value: sql}}}
     end
   end
 
-  defp insert_schema_qualifier(sql, prefix, "temp"),
+  defp insert_db_name_qualifier(sql, prefix, "temp"),
     do: String.replace_prefix(sql, prefix, prefix <> ~s|IF NOT EXISTS "temp".|)
 
-  defp insert_schema_qualifier(sql, prefix, schema) do
-    qualified = prefix <> Xqlite.Pragma.quote_name(schema) <> "."
+  defp insert_db_name_qualifier(sql, prefix, db_name) do
+    qualified = prefix <> Xqlite.Pragma.quote_name(db_name) <> "."
     String.replace_prefix(sql, prefix, qualified)
   end
 
@@ -2443,34 +2449,34 @@ defmodule Xqlite do
   Returns a binary snapshot of the entire database — an atomic, point-in-time
   copy of every page the connection reads, taken inside one read transaction:
   a WAL database's image holds what its WAL file holds. While the connection holds a write
-  transaction on `schema`, one it began or a write still running in autocommit mode, the
+  transaction on `db_name`, one it began or a write still running in autocommit mode, the
   call answers `{:error, :transaction_in_progress}` and copies nothing: such a transaction
-  can already have written uncommitted pages into the memory a loaded schema is copied
+  can already have written uncommitted pages into the memory a loaded database is copied
   from. Inside a read transaction the image is that transaction's snapshot.
 
-  `schema` identifies which attached database to serialize. Defaults to
+  `db_name` identifies which attached database to serialize. Defaults to
   `"main"`. Use `"temp"` for the temp database or the name of an attached
   database.
 
-  An empty schema answers the image of an empty database: SQLite writes its
+  An empty database answers an image too: SQLite writes its
   first page in a write transaction over every attached database. Where that
   write cannot happen, the answer is `{:error, :no_pages}`: a zero-byte file
   opened read-only, a `:transaction` deny, or a write lock another connection
   holds on any attached database, after twice the busy timeout. The unused
-  temp schema, and an empty schema attached through SQLite's `memdb` VFS,
+  temp database, and an empty one attached through SQLite's `memdb` VFS,
   answer `{:error, :no_pages}` and write nothing. A `:pragma` deny does not
   stop the call: the `PRAGMA page_count` it runs is its own.
 
   `{:error, {:sqlite_failure, %{code: 7, extended_code: 7, message: _}}}`, SQLite's code for
   running out of memory, is the answer whenever SQLite gives neither an image nor an error
-  code for a schema that has pages: memory ran out, or SQLite could not read one of the pages.
+  code for a database that has pages: memory ran out, or SQLite could not read one of the pages.
   """
   @spec serialize(conn(), String.t()) :: {:ok, binary()} | error()
-  def serialize(conn, schema \\ "main") when is_binary(schema) do
-    start_md = %{conn: conn, schema: schema}
+  def serialize(conn, db_name \\ "main") when is_binary(db_name) do
+    start_md = %{conn: conn, db_name: db_name}
 
     span_with_stop_metadata [:xqlite, :serialize], start_md do
-      case retry_busy(conn, fn -> XqliteNIF.serialize(conn, schema) end) do
+      case retry_busy(conn, fn -> XqliteNIF.serialize(conn, db_name) end) do
         {:ok, bin} = ok ->
           {ok,
            Map.merge(start_md, %{
@@ -2501,7 +2507,7 @@ defmodule Xqlite do
   WAL image loads with header bytes 18 and 19 set from 2 to 1 in the
   library's copy, as SQLite documents, since memory holds no WAL file.
 
-  The image is judged after the connection and `schema`, before anything is
+  The image is judged after the connection and `db_name`, before anything is
   replaced; a rejected one returns `{:error, {:invalid_image, %{reason: reason,
   code: code}}}`. `:not_a_database` (code 26): the bytes lack SQLite's 16-byte
   header, the empty binary included. `:malformed` (a corrupt image) or
@@ -2510,54 +2516,54 @@ defmodule Xqlite do
   out of memory there returns that error). `:read_only_image` (code 8):
   `:read_only` is `false` and header byte 18, the write version, is above 2,
   so SQLite would open the image read-only. `:encoding_mismatch` (code 1): an
-  attached schema takes only the connection's text encoding, and `"main"` only
-  UTF-8 on a UTF-8 connection: load a UTF-16 image into an attached schema of a
+  attached database takes only the connection's text encoding, and `"main"` only
+  UTF-8 on a UTF-8 connection: load a UTF-16 image into an attached database of a
   connection with the same encoding, or open its file directly. The scratch
   read judges the header and the schema only: an image damaged past them
   loads, then reads fewer rows than it holds or fails at the damaged pages;
   `PRAGMA quick_check` judges the rest.
 
-  Statements and streams prepared before a load run against the loaded schema:
+  Statements and streams prepared before a load run against the loaded database:
   SQLite prepares each again at its next step. The load drops every cached
   schema of the connection, and the next statement that needs one reads it
   again, so a TEMP trigger on a table of the target fires on the
   loaded table, and one whose table the image lacks stays idle until a load
   brings that table back; `PRAGMA writable_schema` is off afterwards. A running
   statement may read a table definition on every row, so a statement or
-  stream still running on any schema, or a blob open on one, makes the load
+  stream still running on any database, or a blob open on one, makes the load
   answer `{:error, :statement_mid_run}` and replace nothing.
 
-  `schema` identifies which attached database to replace (default `"main"`).
+  `db_name` identifies which attached database to replace (default `"main"`).
   SQLite cannot load an image into `"temp"`: that name, in any ASCII case,
-  returns `{:error, {:invalid_schema_name, schema}}` before the image is judged.
+  returns `{:error, {:invalid_db_name, db_name}}` before the image is judged.
   While `set_authorizer/2` denies `:attach`, a load that passes these checks answers
   `{:error, {:authorization_denied, %{code: 23, message: _}}}` and replaces nothing: SQLite prepares
   an `ATTACH` inside `sqlite3_deserialize`, and your deny list judges it.
   The `:read_only` option (default `false`) marks the deserialized image as read-only.
-  Options given in `schema`'s place load the image into `"main"`.
+  Options given in `db_name`'s place load the image into `"main"`.
   """
   @spec deserialize(conn(), binary(), String.t() | keyword(), keyword()) :: :ok | error()
-  def deserialize(conn, data, schema \\ "main", opts \\ [])
+  def deserialize(conn, data, db_name \\ "main", opts \\ [])
 
   def deserialize(conn, data, opts, []) when is_list(opts),
     do: deserialize(conn, data, "main", opts)
 
-  def deserialize(conn, data, schema, opts) when is_binary(data) and is_binary(schema) do
+  def deserialize(conn, data, db_name, opts) when is_binary(data) and is_binary(db_name) do
     with :ok <- judge_options(opts, [:read_only]),
          {:ok, read_only} <- option_value(opts, :read_only, false, &is_boolean/1),
-         do: deserialize_span(conn, data, schema, read_only)
+         do: deserialize_span(conn, data, db_name, read_only)
   end
 
-  defp deserialize_span(conn, data, schema, read_only) do
+  defp deserialize_span(conn, data, db_name, read_only) do
     start_md = %{
       conn: conn,
-      schema: schema,
+      db_name: db_name,
       read_only?: read_only,
       byte_size: byte_size(data)
     }
 
     span_with_stop_metadata [:xqlite, :deserialize], start_md do
-      case XqliteNIF.deserialize(conn, schema, data, read_only) do
+      case XqliteNIF.deserialize(conn, db_name, data, read_only) do
         :ok = ok ->
           {ok, Map.merge(start_md, %{result_class: :ok, error_reason: nil})}
 
@@ -2568,9 +2574,9 @@ defmodule Xqlite do
   end
 
   @doc """
-  Backs up a schema to a file.
+  Backs up a database to a file.
 
-  Copies the named schema (default `"main"`) to the file at `dest_path`. The
+  Copies the named database (default `"main"`) to the file at `dest_path`. The
   destination is created or overwritten, in one step inside one read transaction of the
   source, which no other connection's commit restarts: in rollback-journal mode a commit
   waits for the whole copy, answering `{:error, {:database_busy, _}}` if its
@@ -2587,12 +2593,12 @@ defmodule Xqlite do
   read-write open rolls the file back, to empty for a new destination.
   """
   @spec backup(conn(), String.t(), String.t()) :: :ok | error()
-  def backup(conn, dest_path, schema \\ "main")
-      when is_binary(dest_path) and is_binary(schema) do
-    start_md = %{conn: conn, schema: schema, dest_path: dest_path}
+  def backup(conn, dest_path, db_name \\ "main")
+      when is_binary(dest_path) and is_binary(db_name) do
+    start_md = %{conn: conn, db_name: db_name, dest_path: dest_path}
 
     span_with_stop_metadata [:xqlite, :backup], start_md do
-      case retry_busy(conn, fn -> XqliteNIF.backup(conn, schema, dest_path) end) do
+      case retry_busy(conn, fn -> XqliteNIF.backup(conn, db_name, dest_path) end) do
         :ok = ok ->
           byte_size_after =
             case File.stat(dest_path) do
@@ -2619,10 +2625,10 @@ defmodule Xqlite do
   end
 
   @doc """
-  Restores a schema from a file.
+  Restores a database from a file.
 
-  Replaces the named schema (default `"main"`) with the contents of the file
-  at `src_path`. Existing data in that schema is overwritten.
+  Replaces the named database (default `"main"`) with the contents of the file
+  at `src_path`. Existing data in that database is overwritten.
 
   The file is opened read-only and never created. A path that names no
   database file — a missing one, `""`, `":memory:"` or another in-memory
@@ -2631,22 +2637,22 @@ defmodule Xqlite do
   the read-only open creates beside it. The copy ends with SQLite dropping
   every cached schema of the connection, and a running statement may read a
   table definition on every row, so a statement or stream still running on
-  any schema, or a blob open on one, answers
+  any database, or a blob open on one, answers
   `{:error, :statement_mid_run}` and copies nothing. It copies in one step, as `backup/3` does.
 
   A source with no pages, such as the empty file a failed `backup/3` leaves,
   answers `{:error, :no_pages}`, and a connection `open_readonly/1` or
   `open_in_memory_readonly/1` opened answers
-  `{:error, {:cannot_restore, :read_only_connection}}` on every schema, temp
+  `{:error, {:cannot_restore, :read_only_connection}}` on every database, temp
   included; neither changes anything.
   """
   @spec restore(conn(), String.t(), String.t()) :: :ok | error()
-  def restore(conn, src_path, schema \\ "main")
-      when is_binary(src_path) and is_binary(schema) do
-    start_md = %{conn: conn, schema: schema, src_path: src_path}
+  def restore(conn, src_path, db_name \\ "main")
+      when is_binary(src_path) and is_binary(db_name) do
+    start_md = %{conn: conn, db_name: db_name, src_path: src_path}
 
     span_with_stop_metadata [:xqlite, :restore], start_md do
-      case retry_busy(conn, fn -> XqliteNIF.restore(conn, schema, src_path) end) do
+      case retry_busy(conn, fn -> XqliteNIF.restore(conn, db_name, src_path) end) do
         :ok = ok ->
           {ok, Map.merge(start_md, %{result_class: :ok, error_reason: nil})}
 
@@ -2736,27 +2742,27 @@ defmodule Xqlite do
   Performs a WAL checkpoint on the connection.
 
   `mode` is one of `:passive` (default), `:full`, `:restart`, or `:truncate`.
-  `schema` is the attached-database name (default `"main"`).
+  `db_name` is the attached-database name (default `"main"`).
 
-  Returns `{:ok, %{log_pages, checkpointed_pages, busy}}` on success. A
+  Returns `{:ok, %{wal_pages, checkpointed_pages, busy}}` on success. A
   database that is not in WAL mode as this connection sees it returns
   `{:error, :not_in_wal_mode}`, and so does a WAL database this connection
   has not read yet. `:full`, `:restart` and `:truncate` run again while the answer says
   `busy: true`, as the busy settings say; `:passive` never waits: a lock answers busy at once.
 
   Any other `mode` returns `{:error, {:invalid_checkpoint_mode, mode}}` and a
-  `schema` that is not a string `{:error, {:invalid_schema_name, schema}}`; a
-  name that is not attached `{:error, {:no_such_schema, name}}`, and `""`,
-  which SQLite reads as every database, `{:error, {:invalid_schema_name, ""}}`.
+  `db_name` that is not a string `{:error, {:invalid_db_name, db_name}}`; a
+  name that is not attached `{:error, {:no_such_database, name}}`, and `""`,
+  which SQLite reads as every database, `{:error, {:invalid_db_name, ""}}`.
   """
   @spec wal_checkpoint(conn(), term(), term()) :: {:ok, map()} | error()
-  def wal_checkpoint(conn, mode \\ :passive, schema \\ "main")
+  def wal_checkpoint(conn, mode \\ :passive, db_name \\ "main")
 
-  def wal_checkpoint(conn, mode, schema)
-      when mode in [:passive, :full, :restart, :truncate] and is_binary(schema) do
-    start_md = %{conn: conn, mode: mode, schema: schema}
+  def wal_checkpoint(conn, mode, db_name)
+      when mode in [:passive, :full, :restart, :truncate] and is_binary(db_name) do
+    start_md = %{conn: conn, mode: mode, db_name: db_name}
 
-    checkpoint = fn -> XqliteNIF.wal_checkpoint(conn, mode, schema) end
+    checkpoint = fn -> XqliteNIF.wal_checkpoint(conn, mode, db_name) end
 
     span_with_stop_metadata [:xqlite, :wal_checkpoint], start_md do
       case if(mode == :passive, do: checkpoint.(), else: retry_busy(conn, checkpoint)) do
@@ -2765,7 +2771,7 @@ defmodule Xqlite do
            Map.merge(start_md, %{
              result_class: :ok,
              error_reason: nil,
-             log_pages: result.log_pages,
+             wal_pages: result.wal_pages,
              checkpointed_pages: result.checkpointed_pages,
              busy?: result.busy
            })}
@@ -2776,12 +2782,12 @@ defmodule Xqlite do
     end
   end
 
-  def wal_checkpoint(_conn, mode, _schema)
+  def wal_checkpoint(_conn, mode, _db_name)
       when mode not in [:passive, :full, :restart, :truncate] do
     {:error, {:invalid_checkpoint_mode, mode}}
   end
 
-  def wal_checkpoint(_conn, _mode, schema), do: {:error, {:invalid_schema_name, schema}}
+  def wal_checkpoint(_conn, _mode, db_name), do: {:error, {:invalid_db_name, db_name}}
 
   @doc """
   Runs `PRAGMA optimize`, which lets SQLite analyze the tables whose statistics the planner
@@ -2799,7 +2805,7 @@ defmodule Xqlite do
   failure: a lock another connection holds waits as `put_busy_timeout/2` or the busy policy
   says, observers hear it, then it answers `{:error, {:database_busy, _}}`;
   a statement, stream or blob of the connection mid-run answers `{:error, :statement_mid_run}`.
-  A schema `deserialize/4` loaded with `read_only: true` counts as writable, since SQLite's
+  A database `deserialize/4` loaded with `read_only: true` counts as writable, since SQLite's
   `sqlite3_db_readonly` answers 0 for it: the call takes that path there, answering
   `{:error, {:read_only_database, %{code: 8, message: _}}}` when SQLite refuses the write and
   `{:error, :statement_mid_run}` beside a running statement. Inside a transaction you opened,
@@ -3115,14 +3121,14 @@ defmodule Xqlite do
   def remove_authorizer(conn), do: XqliteNIF.remove_authorizer(conn)
 
   @doc """
-  Registers a progress-tick subscriber on the connection.
+  Registers a subscriber to progress messages on the connection.
 
-  Once per `every_n` runs of SQLite's progress callback, sends
+  Once per `every_n` ticks, a tick being one run of SQLite's progress callback, sends
 
-      {:xqlite_progress, %{callback_count: callback_count, elapsed_ms: elapsed_ms, tag: tag}}
+      {:xqlite_progress, %{ticks: ticks, elapsed_ms: elapsed_ms, tag: tag}}
 
-  to `pid`. `callback_count` is how many callback runs this subscriber had seen before
-  this one; `elapsed_ms` is the wall time since this specific subscriber was registered.
+  to `pid`. `ticks` is how many ticks this subscriber had seen before
+  this one, so the first message holds 0; `elapsed_ms` is the wall time since this specific subscriber was registered.
   `t:hook_message/0` lists every hook's message.
 
   Multiple subscribers can coexist independently — each gets its own
@@ -3180,7 +3186,7 @@ defmodule Xqlite do
     end
   end
 
-  @doc "Unregisters a progress-tick subscriber by handle, as `unregister_busy_observer/2` does."
+  @doc "Unregisters a progress subscriber by handle, as `unregister_busy_observer/2` does."
   @spec unregister_progress_hook(conn(), non_neg_integer()) :: :ok | error()
   def unregister_progress_hook(conn, handle) when is_integer(handle) do
     unregister_handle(handle, &XqliteNIF.unregister_progress_hook(conn, &1))
@@ -3465,7 +3471,7 @@ defmodule Xqlite do
   between steps. The destinations `backup/3` rejects are rejected here too,
   and a failed copy leaves what `backup/3` says.
 
-  The `:schema` option (default `"main"`) names the schema to copy, as in
+  The `:db_name` option (default `"main"`) names the database to copy, as in
   `backup/3`, and `:pages_per_step` (default 100) is an
   integer from 1 to 2_147_483_647, the count SQLite
   takes. Any other term returns `{:error, {:invalid_pages_per_step, value}}`
@@ -3482,15 +3488,15 @@ defmodule Xqlite do
   """
   @spec backup_with_progress(conn(), String.t(), pid(), keyword()) :: :ok | error()
   def backup_with_progress(conn, dest_path, pid, opts \\ []) do
-    with :ok <- judge_options(opts, [:cancel_tokens, :pages_per_step, :schema]),
+    with :ok <- judge_options(opts, [:cancel_tokens, :db_name, :pages_per_step]),
          tokens = Keyword.get(opts, :cancel_tokens, []),
          :ok <- validate_cancel_tokens(tokens),
          {:ok, pages} <- pages_per_step(opts),
-         {:ok, schema} <- option_value(opts, :schema, "main", &is_binary/1) do
+         {:ok, db_name} <- option_value(opts, :db_name, "main", &is_binary/1) do
       tokens = List.wrap(tokens)
 
       copy = fn ->
-        XqliteNIF.backup_with_progress(conn, schema, dest_path, pid, pages, tokens)
+        XqliteNIF.backup_with_progress(conn, db_name, dest_path, pid, pages, tokens)
       end
 
       retry_busy(conn, copy, cancel_tokens: tokens)
@@ -3759,24 +3765,24 @@ defmodule Xqlite do
     do: {:error, {:invalid_limit_value, %{category: category, value: value}}}
 
   @doc """
-  Returns the transaction state of a schema: `:none`, `:read`,
+  Returns the transaction state of a database: `:none`, `:read`,
   `:write`, or `:unknown` (a future SQLite state not mapped yet).
 
-  `schema` defaults to `"main"`; `:all` answers the highest state over every
+  `db_name` defaults to `"main"`; `:all` answers the highest state over every
   attached database. Wraps `XqliteNIF.txn_state/2` (see it on the file lock). No telemetry is
   emitted.
 
-  A `schema` that is neither a string nor `:all`, `nil` included, returns
-  `{:error, {:invalid_schema_name, schema}}`.
+  A `db_name` that is neither a string nor `:all`, `nil` included, returns
+  `{:error, {:invalid_db_name, db_name}}`.
   """
   @spec txn_state(conn(), term()) ::
           {:ok, :none | :read | :write | :unknown} | error()
-  def txn_state(conn, schema \\ "main")
+  def txn_state(conn, db_name \\ "main")
 
-  def txn_state(conn, schema) when is_binary(schema) or schema == :all,
-    do: XqliteNIF.txn_state(conn, schema)
+  def txn_state(conn, db_name) when is_binary(db_name) or db_name == :all,
+    do: XqliteNIF.txn_state(conn, db_name)
 
-  def txn_state(_conn, schema), do: {:error, {:invalid_schema_name, schema}}
+  def txn_state(_conn, db_name), do: {:error, {:invalid_db_name, db_name}}
 
   @doc """
   Returns the rowid of the last row an `INSERT` put into a rowid table on this connection, the
@@ -3862,14 +3868,14 @@ defmodule Xqlite do
   Lists tables, views, and virtual tables as
   `Xqlite.Schema.SchemaObjectInfo` structs (`PRAGMA table_list`).
 
-  `schema` defaults to `"main"` and matches in any ASCII case; `:all` lists
+  `db_name` defaults to `"main"` and matches in any ASCII case; `:all` lists
   every attached database. Wraps `XqliteNIF.schema_list_objects/2`. No
   telemetry is emitted.
   """
   @spec schema_list_objects(conn(), String.t() | :all) ::
           {:ok, [Xqlite.Schema.SchemaObjectInfo.t()]} | error()
-  def schema_list_objects(conn, schema \\ "main") when is_binary(schema) or schema == :all,
-    do: retry_busy(conn, fn -> XqliteNIF.schema_list_objects(conn, schema) end)
+  def schema_list_objects(conn, db_name \\ "main") when is_binary(db_name) or db_name == :all,
+    do: retry_busy(conn, fn -> XqliteNIF.schema_list_objects(conn, db_name) end)
 
   @doc """
   Returns column details for a table or view as

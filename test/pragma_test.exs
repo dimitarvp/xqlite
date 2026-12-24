@@ -214,18 +214,18 @@ defmodule XqlitePragmaTest do
     end
   end
 
-  describe "schema-prefixed pragmas via :db_name option" do
+  describe "database-prefixed pragmas via :db_name option" do
     setup do
       {:ok, db} = NIF.open_in_memory(":memory:")
       on_exit(fn -> NIF.close(db) end)
       {:ok, db: db}
     end
 
-    test "get with db_name: main reads from main schema", %{db: db} do
+    test "get with db_name: main reads from the main database", %{db: db} do
       assert {:ok, {:kib, 2000}} = P.get(db, :cache_size, [], db_name: "main")
     end
 
-    test "put with db_name: main writes to main schema", %{db: db} do
+    test "put with db_name: main writes to the main database", %{db: db} do
       assert :ok = P.put(db, :cache_size, {:pages, 5000}, db_name: "main")
       assert {:ok, {:pages, 5000}} = P.get(db, :cache_size, [], db_name: "main")
     end

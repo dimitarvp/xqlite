@@ -130,15 +130,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `{:xqlite_busy, %{retries: retries, elapsed_ms: elapsed_ms, tag: tag}}`
   - `{:xqlite_progress, count, elapsed_ms}` and
     `{:xqlite_progress, tag, count, elapsed_ms}` →
-    `{:xqlite_progress, %{callback_count: count, elapsed_ms: elapsed_ms, tag: tag}}`
+    `{:xqlite_progress, %{ticks: count, elapsed_ms: elapsed_ms, tag: tag}}`
 
   The raw registrations take the tag, an atom or `nil`, as a new last argument:
   `XqliteNIF.register_update_hook/3`, `register_wal_hook/3`, `register_commit_hook/3`,
   `register_rollback_hook/3`, `register_busy_observer/3` and `register_log_hook/2`
   replace the functions with one argument less, and `XqliteNIF.register_progress_hook/4`
   takes an atom or `nil` where it took a string or `nil`. The
-  `{:xqlite_backup_progress, map}` message and the telemetry bridge's events are the
-  same as before.
+  `{:xqlite_backup_progress, map}` message is the same as before, and so are the
+  telemetry bridge's events, apart from the two measurements the next entry renames.
+
+- **Breaking: one fact has one name.** The name of a database inside a connection is
+  `db_name` everywhere, the number of pages in the WAL is `wal_pages`, and the number of
+  runs of SQLite's progress callback is `ticks`. Only the names change. Replace the ones
+  you write:
+  - the option `:schema` of `Xqlite.backup_with_progress/4` → `:db_name`
+  - the key `:schema` of `Xqlite.Schema.SchemaObjectInfo` → `:db_name`
+  - the key `:schema_prefix` of `Xqlite.PragmaSpec` → `:db_name_prefix`
+  - `{:error, {:no_such_schema, name}}` → `{:error, {:no_such_database, name}}`
+  - `{:error, {:invalid_schema_name, name}}` → `{:error, {:invalid_db_name, name}}`
+  - the key `:log_pages` in the answer of `Xqlite.wal_checkpoint/3` → `:wal_pages`
+  - the telemetry metadata key `:schema` of the `serialize`, `deserialize`, `backup`,
+    `restore` and `wal_checkpoint` events → `:db_name`, and `:log_pages` of the
+    `wal_checkpoint` events → `:wal_pages`
+  - the measurement `:pages` of `[:xqlite, :hook, :wal]` → `:wal_pages`
+  - the measurement `:count` of `[:xqlite, :hook, :progress]` → `:ticks`, the number of
+    runs before this one, so 0 in the first event
+
+  The OpenTelemetry attribute `error.type` holds the text of an error's tag, so it
+  changes for the two errors too.
 
 - **The bundled SQLite is 3.55.0.** It moves from 3.53.2, with rusqlite from 0.40.2
   to 0.44.0 and the rustler crate from 0.38.0 to 0.39.0. SQLite is now

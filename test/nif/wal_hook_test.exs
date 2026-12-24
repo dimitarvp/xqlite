@@ -32,9 +32,9 @@ defmodule Xqlite.NIF.WalHookTest do
     :ok = NIF.execute_batch(conn, "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT);")
     {:ok, 1} = NIF.execute(conn, "INSERT INTO t(v) VALUES (?1)", ["a"])
 
-    assert_receive {:xqlite_wal, %{db_name: db_name, wal_pages: pages}}, 500
+    assert_receive {:xqlite_wal, %{db_name: db_name, wal_pages: wal_pages}}, 500
     assert db_name == "main"
-    assert is_integer(pages) and pages >= 0
+    assert is_integer(wal_pages) and wal_pages >= 0
 
     :ok = NIF.unregister_wal_hook(conn, h)
   end
@@ -241,7 +241,7 @@ defmodule Xqlite.NIF.WalHookTest do
     :ok = NIF.unregister_wal_hook(conn, h)
   end
 
-  test "a wal_autocheckpoint put naming a schema is rejected, the slot kept", %{conn: conn} do
+  test "a wal_autocheckpoint put naming a database is rejected, the slot kept", %{conn: conn} do
     {:ok, h} = NIF.register_wal_hook(conn, self(), nil)
 
     assert {:error, {:invalid_pragma_argument, %{reason: :invalid_options}}} =

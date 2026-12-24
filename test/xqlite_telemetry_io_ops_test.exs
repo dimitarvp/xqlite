@@ -90,7 +90,7 @@ defmodule Xqlite.XqliteTelemetryIoOpsTest do
       assert_receive {:telemetry_event, [:xqlite, :serialize, :stop], _measurements, metadata}
       assert metadata.result_class == :ok
       assert metadata.byte_size == byte_size(bin)
-      assert metadata.schema == "main"
+      assert metadata.db_name == "main"
 
       detach(handler_id)
     end
@@ -188,8 +188,8 @@ defmodule Xqlite.XqliteTelemetryIoOpsTest do
       assert_receive {:telemetry_event, [:xqlite, :wal_checkpoint, :stop], _, metadata}
       assert metadata.result_class == :ok
       assert metadata.mode == :passive
-      assert metadata.schema == "main"
-      assert is_integer(metadata.log_pages)
+      assert metadata.db_name == "main"
+      assert is_integer(metadata.wal_pages)
       assert is_integer(metadata.checkpointed_pages)
       assert is_boolean(metadata.busy?)
 

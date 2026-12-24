@@ -82,7 +82,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
       end
     end
 
-    describe "#{prefix}: tick delivery" do
+    describe "#{prefix}: message delivery" do
       @describetag type_tag
 
       setup context do
@@ -97,8 +97,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
 
         :ok = run_workload(conn)
 
-        assert_receive {:xqlite_progress,
-                        %{callback_count: count, elapsed_ms: elapsed_ms, tag: nil}},
+        assert_receive {:xqlite_progress, %{ticks: count, elapsed_ms: elapsed_ms, tag: nil}},
                        2_000
 
         assert is_integer(count) and count >= 0
@@ -112,7 +111,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
 
         :ok = run_workload(conn)
 
-        assert_receive {:xqlite_progress, %{callback_count: count, tag: :worker_42}}, 2_000
+        assert_receive {:xqlite_progress, %{ticks: count, tag: :worker_42}}, 2_000
         assert is_integer(count) and count >= 0
 
         :ok = NIF.unregister_progress_hook(conn, handle)
@@ -133,7 +132,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
 
         assert tight_count > 0
         assert loose_count > 0
-        # Every callback fire emits a tight tick. Loose subscribers
+        # Every callback fire emits a tight message. Loose subscribers
         # emit on n=0, 10, 20, 30, ... — roughly tight/10 events.
         # Be lenient: 5x ratio at minimum.
         assert tight_count >= loose_count * 5
@@ -352,7 +351,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
     end
   end
 
-  describe "cancel + tick coexistence" do
+  describe "cancel + progress subscriber coexistence" do
     setup do
       {:ok, conn} = NIF.open_in_memory(":memory:")
       on_exit(fn -> NIF.close(conn) end)
@@ -365,9 +364,9 @@ defmodule Xqlite.NIF.ProgressHookTest do
       {:ok, conn: conn}
     end
 
-    test "cancel signal interrupts query while tick subscriber is registered",
+    test "cancel signal interrupts query while progress subscriber is registered",
          %{conn: conn} do
-      {:ok, tick_h} = NIF.register_progress_hook(conn, self(), 1, :co_tick)
+      {:ok, handle} = NIF.register_progress_hook(conn, self(), 1, :co_subscriber)
 
       {:ok, token} = NIF.create_cancel_token()
       :ok = NIF.cancel_operation(token)
@@ -380,12 +379,12 @@ defmodule Xqlite.NIF.ProgressHookTest do
                  [token]
                )
 
-      :ok = NIF.unregister_progress_hook(conn, tick_h)
+      :ok = NIF.unregister_progress_hook(conn, handle)
     end
 
-    test "tick subscriber fires during a cancellable query (no cancel signal)",
+    test "progress subscriber fires during a cancellable query (no cancel signal)",
          %{conn: conn} do
-      {:ok, tick_h} = NIF.register_progress_hook(conn, self(), 1, :co_tick2)
+      {:ok, handle} = NIF.register_progress_hook(conn, self(), 1, :co_subscriber2)
       {:ok, token} = NIF.create_cancel_token()
 
       {:ok, _} =
@@ -396,9 +395,9 @@ defmodule Xqlite.NIF.ProgressHookTest do
           [token]
         )
 
-      assert_receive {:xqlite_progress, %{tag: :co_tick2}}, 2_000
+      assert_receive {:xqlite_progress, %{tag: :co_subscriber2}}, 2_000
 
-      :ok = NIF.unregister_progress_hook(conn, tick_h)
+      :ok = NIF.unregister_progress_hook(conn, handle)
     end
   end
 
@@ -422,7 +421,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
     test "default every_n=1000, no tag", %{conn: conn} do
       {:ok, handle} = Xqlite.register_progress_hook(conn, self())
 
-      # With every_n=1000 and a small workload we may or may not see ticks;
+      # With every_n=1000 and a small workload we may or may not see messages;
       # smoke test only — confirm no crash and clean unregister.
       :ok = run_workload(conn)
       :ok = Xqlite.unregister_progress_hook(conn, handle)
@@ -536,7 +535,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
 
   defp do_drain(acc) do
     receive do
-      {:xqlite_progress, %{callback_count: count, elapsed_ms: elapsed_ms, tag: tag}} ->
+      {:xqlite_progress, %{ticks: count, elapsed_ms: elapsed_ms, tag: tag}} ->
         do_drain([{tag, count, elapsed_ms} | acc])
     after
       100 -> Enum.reverse(acc)
@@ -553,7 +552,7 @@ defmodule Xqlite.NIF.ProgressHookTest do
         send(from, {:collected, Enum.reverse(acc)})
         collector_loop(acc)
 
-      {:xqlite_progress, %{callback_count: count, elapsed_ms: elapsed_ms, tag: tag}} ->
+      {:xqlite_progress, %{ticks: count, elapsed_ms: elapsed_ms, tag: tag}} ->
         collector_loop([{tag, count, elapsed_ms} | acc])
     end
   end

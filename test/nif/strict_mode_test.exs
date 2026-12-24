@@ -28,7 +28,7 @@ defmodule Xqlite.NIF.StrictModeTest do
     {"DROP TABLE aux.t", @changed},
     {"DETACH aux; ATTACH ':memory:' AS aux; CREATE TABLE aux.t (id INTEGER PRIMARY KEY, w)",
      @changed},
-    {"DETACH aux", {:no_such_schema, "aux"}},
+    {"DETACH aux", {:no_such_database, "aux"}},
     {"BEGIN; INSERT INTO aux.t VALUES (2, 'b')", :transaction_in_progress}
   ]
 

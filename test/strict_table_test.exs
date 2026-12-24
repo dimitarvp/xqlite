@@ -600,7 +600,7 @@ defmodule Xqlite.StrictTableTest do
   # ---------------------------------------------------------------------------
   # SQLite matches an unqualified table name with ASCII case folded, and only
   # ASCII — every other letter is compared byte for byte. `PRAGMA table_info`
-  # folds the same way and searches the temp schema first, so it is the oracle
+  # folds the same way and searches the temp database first, so it is the oracle
   # for "the same name".
   # ---------------------------------------------------------------------------
 
@@ -714,7 +714,7 @@ defmodule Xqlite.StrictTableTest do
   # ---------------------------------------------------------------------------
 
   describe "temporary tables" do
-    test "a temporary table converts inside the temp schema", %{conn: conn} do
+    test "a temporary table converts inside the temp database", %{conn: conn} do
       assert :ok = NIF.execute_batch(conn, "CREATE TEMP TABLE tmp_users (id INTEGER);")
       assert {:ok, 1} = NIF.execute(conn, "INSERT INTO tmp_users VALUES (?)", [1])
 
@@ -842,7 +842,7 @@ defmodule Xqlite.StrictTableTest do
       refute strict?(conn, "att1", "t")
     end
 
-    test "a table only in an attached database converts inside that schema", %{conn: conn} do
+    test "a table only in an attached database converts inside that database", %{conn: conn} do
       attach(conn)
       plant_table(conn, "att2")
 
@@ -860,11 +860,11 @@ defmodule Xqlite.StrictTableTest do
     end
 
     property "an unqualified name resolves in temp, then main, then attach order" do
-      check all(schemas <- schema_subset(), max_runs: 2000) do
+      check all(db_names <- db_name_subset(), max_runs: 2000) do
         assert {:ok, conn} = NIF.open_in_memory(":memory:")
         attach(conn)
-        Enum.each(schemas, &plant_table(conn, &1))
-        resolved = resolved_schema(schemas)
+        Enum.each(db_names, &plant_table(conn, &1))
+        resolved = resolved_db_name(db_names)
 
         assert {:ok, [violation]} = Xqlite.check_strict_violations(conn, "t")
         assert violation.rowid == planted_rowid(resolved)
@@ -872,18 +872,18 @@ defmodule Xqlite.StrictTableTest do
         assert violation.actual_type == "text"
         assert violation.expected_type == "INTEGER"
 
-        Enum.each(schemas, &clean_table(conn, &1))
+        Enum.each(db_names, &clean_table(conn, &1))
         assert :ok = Xqlite.enable_strict_table(conn, "t")
 
-        Enum.each(schemas, fn schema ->
-          assert strict?(conn, schema, "t") == (schema == resolved)
+        Enum.each(db_names, fn db_name ->
+          assert strict?(conn, db_name, "t") == (db_name == resolved)
         end)
 
         assert :ok = NIF.close(conn)
       end
     end
 
-    test "a TEMP trigger on a namesake in another schema stays on its table", %{conn: conn} do
+    test "a TEMP trigger on a namesake in another database stays on its table", %{conn: conn} do
       assert :ok =
                NIF.execute_batch(conn, """
                ATTACH ':memory:' AS aux; CREATE TABLE aux.t (a INTEGER);
@@ -1430,8 +1430,8 @@ defmodule Xqlite.StrictTableTest do
 
   defp strict?(conn, table), do: strict?(conn, "main", table)
 
-  defp strict?(conn, schema, table) do
-    assert {:ok, objects} = Xqlite.schema_list_objects(conn, schema)
+  defp strict?(conn, db_name, table) do
+    assert {:ok, objects} = Xqlite.schema_list_objects(conn, db_name)
 
     Enum.any?(objects, fn
       %Xqlite.Schema.SchemaObjectInfo{name: ^table, strict: strict} -> strict
@@ -1463,8 +1463,8 @@ defmodule Xqlite.StrictTableTest do
   end
 
   defp trigger_rows(conn) do
-    for schema <- ["main", "temp"] do
-      sql = "SELECT name, tbl_name, sql FROM #{schema}.sqlite_master WHERE type = 'trigger'"
+    for db_name <- ["main", "temp"] do
+      sql = "SELECT name, tbl_name, sql FROM #{db_name}.sqlite_master WHERE type = 'trigger'"
       assert {:ok, %{rows: rows}} = NIF.query(conn, sql <> " ORDER BY name", [])
       rows
     end
@@ -1488,33 +1488,33 @@ defmodule Xqlite.StrictTableTest do
   end
 
   # One clean row and one row SQLite would refuse under STRICT, at rowids only
-  # this schema uses, so a reported violation names the schema it came from.
-  defp plant_table(conn, schema) do
-    assert {:ok, _} = NIF.execute(conn, "CREATE TABLE #{schema}.t (c INTEGER)", [])
-    insert_at(conn, schema, planted_rowid(schema) - 1, 7)
-    insert_at(conn, schema, planted_rowid(schema), "oops")
+  # this database uses, so a reported violation names the database it came from.
+  defp plant_table(conn, db_name) do
+    assert {:ok, _} = NIF.execute(conn, "CREATE TABLE #{db_name}.t (c INTEGER)", [])
+    insert_at(conn, db_name, planted_rowid(db_name) - 1, 7)
+    insert_at(conn, db_name, planted_rowid(db_name), "oops")
   end
 
-  defp insert_at(conn, schema, rowid, value) do
-    sql = "INSERT INTO #{schema}.t (rowid, c) VALUES (?, ?)"
+  defp insert_at(conn, db_name, rowid, value) do
+    sql = "INSERT INTO #{db_name}.t (rowid, c) VALUES (?, ?)"
     assert {:ok, 1} = NIF.execute(conn, sql, [rowid, value])
   end
 
-  defp clean_table(conn, schema) do
-    sql = "DELETE FROM #{schema}.t WHERE typeof(c) = 'text'"
+  defp clean_table(conn, db_name) do
+    sql = "DELETE FROM #{db_name}.t WHERE typeof(c) = 'text'"
     assert {:ok, 1} = NIF.execute(conn, sql, [])
   end
 
-  defp planted_rowid(schema), do: 10 * (schema_order(schema) + 1)
+  defp planted_rowid(db_name), do: 10 * (db_name_order(db_name) + 1)
 
-  defp schema_order("temp"), do: 0
-  defp schema_order("main"), do: 1
-  defp schema_order("att1"), do: 2
-  defp schema_order("att2"), do: 3
+  defp db_name_order("temp"), do: 0
+  defp db_name_order("main"), do: 1
+  defp db_name_order("att1"), do: 2
+  defp db_name_order("att2"), do: 3
 
-  defp resolved_schema(schemas), do: Enum.min_by(schemas, &schema_order/1)
+  defp resolved_db_name(db_names), do: Enum.min_by(db_names, &db_name_order/1)
 
-  defp schema_subset do
+  defp db_name_subset do
     ~w[temp main att1 att2]
     |> subsets()
     |> Enum.reject(&(&1 == []))
@@ -1872,7 +1872,7 @@ defmodule Xqlite.StrictTableTest do
     assert row_count(conn, scenario.table) == length(scenario.rows)
   end
 
-  @law_schemas ["main", "temp", "att1", "att2"]
+  @law_db_names ["main", "temp", "att1", "att2"]
 
   defp plant_parent_and_child(conn, clause) do
     assert :ok =
@@ -1900,10 +1900,10 @@ defmodule Xqlite.StrictTableTest do
   defp law_flag(true), do: 1
   defp law_flag(false), do: 0
 
-  defp master_rows(conn, schema) do
+  defp master_rows(conn, db_name) do
     sql =
       "SELECT type, name, tbl_name, sql FROM " <>
-        quoted(schema) <> ".sqlite_master ORDER BY type, name"
+        quoted(db_name) <> ".sqlite_master ORDER BY type, name"
 
     assert {:ok, %{rows: rows}} = NIF.query(conn, sql, [])
     rows
@@ -1924,7 +1924,7 @@ defmodule Xqlite.StrictTableTest do
 
   defp layout do
     gen all(
-          schema <- StreamData.member_of(@law_schemas),
+          db_name <- StreamData.member_of(@law_db_names),
           table <- StreamData.member_of(["t", "t x", ~s|t"x|, "t]y"]),
           spelling <- StreamData.member_of(spellings(table)),
           columns <- law_columns(),
@@ -1937,7 +1937,7 @@ defmodule Xqlite.StrictTableTest do
           legacy_alter_table <- StreamData.boolean()
         ) do
       %{
-        schema: schema,
+        db_name: db_name,
         table: table,
         spelling: spelling,
         columns: columns,
@@ -1976,14 +1976,14 @@ defmodule Xqlite.StrictTableTest do
     |> run_statements(conn)
 
     before = snapshot(conn)
-    fk_before = fk_check(conn, layout.schema)
+    fk_before = fk_check(conn, layout.db_name)
     view_before = law_view_rows(conn, layout)
 
     assert :ok = Xqlite.enable_strict_table(conn, layout.table)
 
-    assert strict?(conn, layout.schema, layout.table)
+    assert strict?(conn, layout.db_name, layout.table)
     assert snapshot(conn) == converted(before, layout)
-    assert fk_check(conn, layout.schema) == fk_before
+    assert fk_check(conn, layout.db_name) == fk_before
     assert law_view_rows(conn, layout) == view_before
     assert pragma_flag(conn, "foreign_keys") == law_flag(layout.foreign_keys)
     assert pragma_flag(conn, "legacy_alter_table") == law_flag(layout.legacy_alter_table)
@@ -2009,7 +2009,7 @@ defmodule Xqlite.StrictTableTest do
 
   defp law_create_statement(layout) do
     rendered = render(layout.table, layout.spelling)
-    law_create_sql(layout, quoted(layout.schema) <> "." <> rendered)
+    law_create_sql(layout, quoted(layout.db_name) <> "." <> rendered)
   end
 
   defp law_create_sql(layout, rendered),
@@ -2025,7 +2025,7 @@ defmodule Xqlite.StrictTableTest do
   defp law_column_def({name, 0}, _layout), do: quoted(name) <> " INTEGER"
   defp law_column_def({name, _index}, _layout), do: quoted(name) <> " TEXT"
 
-  defp law_object(layout, name), do: quoted(layout.schema) <> "." <> quoted(name)
+  defp law_object(layout, name), do: quoted(layout.db_name) <> "." <> quoted(name)
 
   defp law_row_statements(layout) do
     names = ["rowid" | layout.columns]
@@ -2111,11 +2111,11 @@ defmodule Xqlite.StrictTableTest do
   defp assert_trigger_fires(_conn, %{trigger?: false}), do: :ok
 
   defp assert_trigger_fires(conn, layout) do
-    logged = law_row_count(conn, layout.schema, "log")
+    logged = law_row_count(conn, layout.db_name, "log")
     {sql, params} = law_extra_row(layout)
 
     assert {:ok, 1} = NIF.execute(conn, sql, params)
-    assert law_row_count(conn, layout.schema, "log") == logged + 1
+    assert law_row_count(conn, layout.db_name, "log") == logged + 1
   end
 
   defp law_extra_row(layout) do
@@ -2129,8 +2129,8 @@ defmodule Xqlite.StrictTableTest do
     {sql, Enum.take([99, "z"], length(layout.columns))}
   end
 
-  defp law_row_count(conn, schema, table) do
-    sql = "SELECT count(*) FROM " <> quoted(schema) <> "." <> quoted(table)
+  defp law_row_count(conn, db_name, table) do
+    sql = "SELECT count(*) FROM " <> quoted(db_name) <> "." <> quoted(table)
     assert {:ok, %{rows: [[n]]}} = NIF.query(conn, sql, [])
     n
   end
@@ -2144,8 +2144,8 @@ defmodule Xqlite.StrictTableTest do
     rows
   end
 
-  defp fk_check(conn, schema) do
-    sql = "PRAGMA " <> quoted(schema) <> ".foreign_key_check"
+  defp fk_check(conn, db_name) do
+    sql = "PRAGMA " <> quoted(db_name) <> ".foreign_key_check"
     assert {:ok, %{rows: rows}} = NIF.query(conn, sql, [])
     rows
   end
@@ -2153,25 +2153,25 @@ defmodule Xqlite.StrictTableTest do
   # SQLite is the oracle for both halves: its own catalogue, and every table's
   # rows read with the rowid in front so a renumbering cannot hide.
   defp snapshot(conn) do
-    Map.new(@law_schemas, fn schema -> {schema, schema_snapshot(conn, schema)} end)
+    Map.new(@law_db_names, fn db_name -> {db_name, database_snapshot(conn, db_name)} end)
   end
 
-  defp schema_snapshot(conn, schema) do
-    master = master_rows(conn, schema)
-    {master, law_table_rows(conn, schema, master)}
+  defp database_snapshot(conn, db_name) do
+    master = master_rows(conn, db_name)
+    {master, law_table_rows(conn, db_name, master)}
   end
 
-  defp law_table_rows(conn, schema, master) do
+  defp law_table_rows(conn, db_name, master) do
     master
     |> Enum.flat_map(&master_table_name/1)
-    |> Map.new(fn name -> {name, rows_with_rowid(conn, schema, name)} end)
+    |> Map.new(fn name -> {name, rows_with_rowid(conn, db_name, name)} end)
   end
 
   defp master_table_name(["table", name | _rest]), do: [name]
   defp master_table_name(_row), do: []
 
-  defp rows_with_rowid(conn, schema, table) do
-    sql = "SELECT rowid, * FROM " <> quoted(schema) <> "." <> quoted(table) <> " ORDER BY 1"
+  defp rows_with_rowid(conn, db_name, table) do
+    sql = "SELECT rowid, * FROM " <> quoted(db_name) <> "." <> quoted(table) <> " ORDER BY 1"
 
     case NIF.query(conn, sql, []) do
       {:ok, %{rows: rows}} -> rows
@@ -2180,7 +2180,7 @@ defmodule Xqlite.StrictTableTest do
   end
 
   defp converted(snapshot, layout) do
-    Map.update!(snapshot, layout.schema, fn
+    Map.update!(snapshot, layout.db_name, fn
       {master, rows} -> {law_strict_master(master, layout), rows}
       other -> other
     end)
@@ -2206,13 +2206,13 @@ defmodule Xqlite.StrictTableTest do
               :table_exists,
               :fails_inside
             ]),
-          schema <- StreamData.member_of(@law_schemas),
+          db_name <- StreamData.member_of(@law_db_names),
           foreign_keys <- StreamData.boolean(),
           legacy_alter_table <- StreamData.boolean()
         ) do
       %{
         kind: kind,
-        schema: schema,
+        db_name: db_name,
         foreign_keys: foreign_keys,
         legacy_alter_table: legacy_alter_table
       }

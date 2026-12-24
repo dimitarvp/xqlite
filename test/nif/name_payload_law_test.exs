@@ -8,7 +8,7 @@ defmodule Xqlite.NIF.NamePayloadLawTest do
   whichever one SQLite chose:
 
     * `no such table: X` and `no such index: X` print the resolved name with
-      its quotes stripped, and keep a schema qualifier when the statement
+      its quotes stripped, and keep a database qualifier when the statement
       named one (`main.X`).
     * `table X already exists` prints the identifier token exactly as the
       statement wrote it, quotes included, and never carries a qualifier.
@@ -107,7 +107,7 @@ defmodule Xqlite.NIF.NamePayloadLawTest do
       :ok = NIF.execute_batch(conn, "ROLLBACK;")
     end
 
-    test "a missing table reports the bare name, a qualified one keeps its schema",
+    test "a missing table reports the bare name, a qualified one keeps its database",
          %{conn: conn} do
       assert {:error, {:no_such_table, "ghost_tbl"}} =
                NIF.query(conn, "SELECT * FROM ghost_tbl", [])

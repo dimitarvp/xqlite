@@ -185,9 +185,9 @@ defmodule Xqlite.NIF.PrepareTailLawTest do
     gen all(
           {name, value} <- member_of(pairs),
           prefix <- member_of([[], ["EXPLAIN"], ["EXPLAIN", "QUERY", "PLAN"]]),
-          schema <- member_of(["", "main."]),
+          db_name <- member_of(["", "main."]),
           value_words <- member_of(value_forms(value)),
-          words = prefix ++ ["PRAGMA", schema <> name | value_words],
+          words = prefix ++ ["PRAGMA", db_name <> name | value_words],
           cases <- list_of(member_of(@cases), length: length(words)),
           gaps <- list_of(member_of(@inner_blanks), length: length(words) - 1)
         ) do

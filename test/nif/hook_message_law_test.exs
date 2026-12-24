@@ -38,7 +38,7 @@ defmodule Xqlite.NIF.HookMessageLawTest do
     xqlite_busy: [:elapsed_ms, :retries],
     xqlite_commit: [],
     xqlite_log: [:code, :message],
-    xqlite_progress: [:callback_count, :elapsed_ms],
+    xqlite_progress: [:elapsed_ms, :ticks],
     xqlite_rollback: [],
     xqlite_update: [:action, :db_name, :rowid, :table],
     xqlite_wal: [:db_name, :wal_pages]

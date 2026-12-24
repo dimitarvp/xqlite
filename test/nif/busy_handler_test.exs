@@ -13,7 +13,7 @@ defmodule Xqlite.NIF.BusyHandlerTest do
   @moduletag timeout: 300_000
 
   # Every spelling of a `busy_timeout` write SQLite accepts: the name arrives
-  # at the authorizer as it was typed, with quotes removed and the schema
+  # at the authorizer as it was typed, with quotes removed and the db_name
   # carried separately. `<N>` is the generated value; the last form is fixed
   # because any value at or below zero turns the wait off.
   @write_forms [

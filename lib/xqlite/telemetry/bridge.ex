@@ -219,10 +219,10 @@ defmodule Xqlite.Telemetry.Bridge do
 
   defp unregister_hook(:log, :log, handle), do: NIF.unregister_log_hook(handle)
 
-  defp handle_hook_message({:xqlite_wal, %{db_name: db_name, wal_pages: pages}}, state) do
+  defp handle_hook_message({:xqlite_wal, %{db_name: db_name, wal_pages: wal_pages}}, state) do
     Xqlite.Telemetry.emit(
       [:xqlite, :hook, :wal],
-      %{monotonic_time: Xqlite.Telemetry.monotonic_time(), pages: pages},
+      %{monotonic_time: Xqlite.Telemetry.monotonic_time(), wal_pages: wal_pages},
       Map.put(scope_metadata(state), :db_name, db_name)
     )
   end
@@ -260,14 +260,14 @@ defmodule Xqlite.Telemetry.Bridge do
   end
 
   defp handle_hook_message(
-         {:xqlite_progress, %{callback_count: count, elapsed_ms: elapsed_ms, tag: hook_tag}},
+         {:xqlite_progress, %{ticks: ticks, elapsed_ms: elapsed_ms, tag: hook_tag}},
          state
        ) do
     Xqlite.Telemetry.emit(
       [:xqlite, :hook, :progress],
       %{
         monotonic_time: Xqlite.Telemetry.monotonic_time(),
-        count: count,
+        ticks: ticks,
         elapsed: elapsed_ms * 1_000_000
       },
       Map.put(scope_metadata(state), :hook_tag, hook_tag)

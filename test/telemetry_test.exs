@@ -564,6 +564,10 @@ defmodule Xqlite.TelemetryTest do
       :ok = Xqlite.Telemetry.unbridge(log_bridge)
       :ok = Xqlite.close(conn)
 
+      assert_receive {:telemetry_event, [:xqlite, :hook, :progress], %{ticks: ticks},
+                      _metadata}
+                     when is_integer(ticks) and ticks >= 0
+
       assert_all_fired(@reachable_hooks)
       detach(handler_id)
     end
