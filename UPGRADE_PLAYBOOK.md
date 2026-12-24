@@ -47,6 +47,9 @@ here is optional on a bump that changes the bundled SQLite version.
    - `DQS=0` present (set in the same place; with it a double-quoted
      name that is no column is an error, never a text.
      `test/double_quoted_name_law_test.exs` fails without it).
+   - `ENABLE_MATH_FUNCTIONS` present (set in the same place; `sqrt`,
+     `power` and the rest of SQLite's math list.
+     `test/math_functions_law_test.exs` fails without it).
    - `ENABLE_MEMORY_MANAGEMENT` ABSENT (with it, the page caches of all
      connections in a process form one group behind one lock; without it,
      each cache is its own group and has no such lock. The price: SQLite

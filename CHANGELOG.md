@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returned `{:error, {:invalid_pragma_value, _}}` for it. The raw functions in
   `XqliteNIF` still take integers only.
 
+- **SQLite's math functions.** The bundled SQLite is now built with
+  `SQLITE_ENABLE_MATH_FUNCTIONS`, so `sqrt`, `power`, `ln`, `exp`, `floor`, `ceil`,
+  `pi` and the rest of [SQLite's math list](https://www.sqlite.org/lang_mathfunc.html)
+  work in SQL. Before, each returned `{:error, {:sql_input_error, _}}` with SQLite's
+  text "no such function".
+
 ### Changed
 
 - **Breaking: a double-quoted name that is no column is an error.** The bundled
