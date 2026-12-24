@@ -20,7 +20,9 @@ defmodule Xqlite.Pragma do
   count from 1. The bare coded number is rejected. `Xqlite.open/2` uses these
   forms too. `journal_mode`, `locking_mode` and `encoding` answer their word
   as an atom (`:wal`, `:exclusive`, `:utf8`, `:utf16le`, `:utf16be`) and take
-  it as an atom or as text in any case.
+  it as an atom or as text in any case. `busy_timeout` takes `:infinity`, which
+  is not forever: it stores 2_147_483_647 ms, about 24.8 days, the most SQLite
+  takes, and a read answers that number.
 
   ## The two heap limits
 
@@ -482,7 +484,8 @@ defmodule Xqlite.Pragma do
       any case. It answers `1` or `0`.
     * a pragma that stores a number takes an integer inside the range its
       spec gives and nothing else — a boolean is rejected, because SQLite
-      would write it as `ON` and store zero.
+      would write it as `ON` and store zero. `busy_timeout` alone also takes
+      `:infinity` and answers 2_147_483_647 for it, about 24.8 days in ms.
     * a pragma that names a mode takes the words its spec lists, as atoms
       or strings in any case, and the integers its spec lists. It answers
       the spec's own upper-case spelling of the word.
@@ -590,6 +593,8 @@ defmodule Xqlite.Pragma do
 
   defp check_spec_value(:cache_size, _spec, {:kib, count}) when count in 1..0x80000000,
     do: {:ok, -count}
+
+  defp check_spec_value(:busy_timeout, _spec, :infinity), do: {:ok, 0x7FFFFFFF}
 
   defp check_spec_value(name, %PragmaSpec{valid_values: range}, value)
        when is_struct(range, Range) and is_integer(value) do
@@ -719,14 +724,6 @@ defmodule Xqlite.Pragma do
   @doc "Returns the names of all pragmas that return a list."
   @spec returning_list() :: [atom()]
   def returning_list, do: @returning_list
-
-  @doc ~S"""
-  A convenience wrapper to extract the `:rows` from a successful `XqliteNIF.query/3` call.
-  """
-  @spec query_to_pragma_result({:ok, Xqlite.query_result()} | Xqlite.error()) ::
-          list_result()
-  def query_to_pragma_result({:ok, %{rows: rows}}), do: {:ok, rows}
-  def query_to_pragma_result({:error, _} = err), do: err
 
   @doc ~S"""
   Fetches a PRAGMA's value, optionally specifying an extra argument:
@@ -1047,7 +1044,9 @@ defmodule Xqlite.Pragma do
   is rejected with `{:error, {:invalid_pragma_value, %{pragma: name, value:
   value}}}` and a PRAGMA that can only be read is rejected with
   `{:error, {:read_only_pragma, name}}`. What SQLite is given is the form
-  `check_value/2` answered, never the caller's spelling.
+  `check_value/2` answered, never the caller's spelling. `:infinity` as the
+  `:busy_timeout` is not forever: it stores 2_147_483_647 ms, about 24.8 days,
+  the most SQLite takes.
 
   `:foreign_keys` is one switch for the whole connection: it is written the
   same way whatever the `:db_name`, and inside a transaction answers
@@ -1166,6 +1165,9 @@ defmodule Xqlite.Pragma do
 
     db |> Xqlite.retry_busy(fn -> XqliteNIF.query(db, sql, []) end) |> query_to_pragma_result()
   end
+
+  defp query_to_pragma_result({:ok, %{rows: rows}}), do: {:ok, rows}
+  defp query_to_pragma_result({:error, _} = err), do: err
 
   defp pragma_sql(prefix, key, nil), do: "PRAGMA #{prefix}#{key};"
 

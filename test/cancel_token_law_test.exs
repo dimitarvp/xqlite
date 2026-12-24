@@ -198,6 +198,29 @@ defmodule Xqlite.CancelTokenLawTest do
       end
     end
 
+    test "the anchor: a backup names a bad token before a bad page count",
+         %{conn: conn, targets: targets} do
+      refusal = %{reason: :bad_element, position: 1, value_type: :atom}
+      expected = {:error, {:invalid_cancel_tokens, refusal}}
+      assert {expected, expected} == backup_answers(conn, targets.dest, 0, [:no_token])
+    end
+
+    property "a backup names a bad token list before a bad page count, raw and through Xqlite",
+             %{conn: conn, targets: targets} do
+      check all(
+              alien <- alien_term(),
+              good <- StreamData.integer(1..3),
+              tokens <- StreamData.member_of([spoiled(good, alien, 1), improper(good, alien)]),
+              pages <- StreamData.integer(-(2 ** 31)..0),
+              max_runs: 2000
+            ) do
+        assert {{:error, {:invalid_cancel_tokens, refusal}} = answer, answer} =
+                 backup_answers(conn, targets.dest, pages, tokens)
+
+        assert refusal.value_type == type_of(alien)
+      end
+    end
+
     property "a single term that is no token is the element at position one",
              %{targets: targets} do
       check all(
@@ -333,6 +356,13 @@ defmodule Xqlite.CancelTokenLawTest do
 
   defp answer(:nif_backup, %{conn: conn, dest: dest}, value),
     do: NIF.backup_with_progress(conn, "main", dest, self(), 1, value)
+
+  defp backup_answers(conn, dest, pages, tokens) do
+    opts = [cancel_tokens: tokens, pages_per_step: pages]
+
+    {NIF.backup_with_progress(conn, "main", dest, self(), pages, tokens),
+     Xqlite.backup_with_progress(conn, dest, self(), opts)}
+  end
 
   defp answers_by_function(conn, stmt, value) do
     [

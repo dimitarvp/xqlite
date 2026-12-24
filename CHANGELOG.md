@@ -27,7 +27,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for a tag that is no atom. The new type `Xqlite.hook_message` lists the seven
   messages with the type of every key.
 
+- **`Xqlite.put_busy_timeout/2` and `Xqlite.Pragma.put/3` and `put/4` take
+  `:infinity` as the busy timeout**, as `Xqlite.open/2` does. It is not forever: it
+  stores 2_147_483_647 ms, about 24.8 days, the most SQLite takes. Before, they
+  returned `{:error, {:invalid_pragma_value, _}}` for it. The raw functions in
+  `XqliteNIF` still take integers only.
+
 ### Changed
+
+- **Breaking: a double-quoted name that is no column is an error.** The bundled
+  SQLite is now built with `SQLITE_DQS=0`. Before, `SELECT "nmae" FROM users`
+  returned the text `nmae` in every row, and `CREATE INDEX i ON users("nmae")` built
+  a useless index and returned `:ok`. Both now return
+  `{:error, {:sql_input_error, %{code: 1}}}`. Write a text in single quotes. One
+  place still takes a text in double quotes: the word after `DEFAULT` in a column
+  definition.
+
+  A database file whose stored schema holds a text in double quotes still opens, but a
+  query of such a view and a write that fires such a trigger return an error. While
+  such a text stands in a `CHECK` or an index, `VACUUM` and
+  `Xqlite.enable_strict_table/2` return an error too, and while one stands anywhere in
+  the stored schema, so does `ALTER TABLE` with `RENAME` or `DROP COLUMN`, on every
+  table. Create the view, trigger, index or table again with single quotes; the Gotchas
+  guide lists the steps.
+
+- **Breaking: `:unsupported_atom` names the parameter.** An atom other than `nil`,
+  `true` and `false` in a parameter list returned `{:unsupported_atom, "active"}`. It
+  now returns `{:unsupported_atom, %{position: n, atom: :active}}`, `n` being the
+  one-based place in the list, as in `:integer_out_of_range`. Match on the map; `atom`
+  is the atom you passed, not its text.
+
+- **Breaking: a hook handle that cannot exist is an error.**
+  `Xqlite.unregister_busy_observer/2` and `Xqlite.unregister_progress_hook/2` returned
+  `:ok` for an integer above 18_446_744_073_709_551_615 and raised
+  `FunctionClauseError` for a negative one. They now return
+  `{:error, {:invalid_hook_handle, handle}}` for both, as the five new `unregister_*`
+  functions do. A handle inside the bounds that nothing holds still returns `:ok`.
+  Code that passes the handle its registration returned needs no change.
+
+- **Breaking: `Xqlite.Pragma.query_to_pragma_result/1` is no longer public.** Match
+  `{:ok, %{rows: rows}}` on the result of the query instead.
+
+- `XqliteNIF.backup_with_progress/6` names a bad cancel token before a bad
+  `pages_per_step`, as `Xqlite.backup_with_progress/4` does.
 
 - **Breaking: every error reason is an atom or a pair `{tag, payload}`.** Thirteen
   reasons told their facts apart by position; each now has one map whose keys name

@@ -69,10 +69,10 @@ defmodule Xqlite.SqliteValueLawTest do
   end
 
   test "neither sentinel atom can be bound as a parameter", %{conn: conn} do
-    assert {:error, {:unsupported_atom, "positive_infinity"}} =
+    assert {:error, {:unsupported_atom, %{position: 1, atom: :positive_infinity}}} =
              NIF.query(conn, "SELECT ?1", [:positive_infinity])
 
-    assert {:error, {:unsupported_atom, "negative_infinity"}} =
+    assert {:error, {:unsupported_atom, %{position: 1, atom: :negative_infinity}}} =
              NIF.query(conn, "SELECT ?1", [:negative_infinity])
   end
 

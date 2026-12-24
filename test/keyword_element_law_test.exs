@@ -46,7 +46,7 @@ defmodule Xqlite.KeywordElementLawTest do
   end
 
   test "the anchor: the same element first makes the list positional" do
-    assert {:error, {:unsupported_atom, _atom}} =
+    assert {:error, {:unsupported_atom, %{position: 1, atom: :not_a_tuple}}} =
              NIF.query(fresh_conn(), @sql, [:not_a_tuple, {:p1, 1}])
   end
 

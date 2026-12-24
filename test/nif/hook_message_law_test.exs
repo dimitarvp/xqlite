@@ -25,8 +25,10 @@ defmodule Xqlite.NIF.HookMessageLawTest do
   }
 
   @twins %{
+    xqlite_busy: :unregister_busy_observer,
     xqlite_commit: :unregister_commit_hook,
     xqlite_log: :unregister_log_hook,
+    xqlite_progress: :unregister_progress_hook,
     xqlite_rollback: :unregister_rollback_hook,
     xqlite_update: :unregister_update_hook,
     xqlite_wal: :unregister_wal_hook
@@ -63,12 +65,25 @@ defmodule Xqlite.NIF.HookMessageLawTest do
       end
     end
 
-    property "every twin answers :ok for a handle nothing issued", %{conn: conn} do
-      for {kind, _twin} <- @twins, do: assert(:ok = unregister(kind, conn, 2 ** 64))
+    test "the anchor: a handle of 64 bits answers :ok, one past either end an error",
+         %{conn: conn} do
+      for {kind, _twin} <- @twins, {handle, past} <- [{0, -1}, {2 ** 64 - 1, 2 ** 64}] do
+        assert :ok = unregister(kind, conn, handle)
+        assert {:error, {:invalid_hook_handle, ^past}} = unregister(kind, conn, past)
+      end
+    end
 
-      check all(exponent <- integer(0..200), offset <- integer(0..1000), max_runs: 2000) do
-        for {kind, _twin} <- @twins,
-            do: assert(:ok = unregister(kind, conn, 2 ** exponent + offset - 1))
+    property "every twin answers :ok for a handle nothing issued, and an error past 64 bits",
+             %{conn: conn} do
+      wide =
+        map({integer(0..200), integer(-1000..1000)}, fn {bits, off} -> 2 ** bits + off end)
+
+      handles = one_of([wide, map(wide, &-/1), integer(0..(2 ** 64 - 1))])
+
+      check all(handle <- handles, max_runs: 2000) do
+        inside? = handle in 0..(2 ** 64 - 1)
+        expected = if inside?, do: :ok, else: {:error, {:invalid_hook_handle, handle}}
+        for {kind, _twin} <- @twins, do: assert(expected == unregister(kind, conn, handle))
       end
     end
   end
@@ -78,8 +93,9 @@ defmodule Xqlite.NIF.HookMessageLawTest do
     kinds = @twins |> Map.keys() |> Enum.sort()
 
     for kind <- kinds do
-      register(kind, conn, :kept)
+      kept = register(kind, conn, :kept)
       assert :ok = unregister(kind, conn, register(kind, conn, :removed))
+      assert {:error, {:invalid_hook_handle, _}} = unregister(kind, conn, kept + 2 ** 64)
     end
 
     fire_every_hook(conn, holder)

@@ -5,7 +5,9 @@
 # starts every connection with the collection on, and while it is on reads the CPU
 # clock around every instruction of every statement, two to four times slower on a
 # scan. So xqlite switches it off at every open, and on only inside that call.
-LIBSQLITE3_FLAGS = { value = "-DSQLITE_ENABLE_STMT_SCANSTATUS=1", force = true }
+# `SQLITE_DQS=0` makes a double-quoted name that is no column an error. SQLite's
+# default reads it as a text, so a typo in `CREATE INDEX` builds a useless index.
+LIBSQLITE3_FLAGS = { value = "-DSQLITE_ENABLE_STMT_SCANSTATUS=1 -DSQLITE_DQS=0", force = true }
 
 # rustler wraps every NIF — argument decoding included — in `catch_unwind`, so
 # a Rust panic becomes a catchable `:nif_panicked` instead of killing the VM.

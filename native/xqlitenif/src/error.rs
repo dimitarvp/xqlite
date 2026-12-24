@@ -298,7 +298,8 @@ pub(crate) enum XqliteError {
         value_type: TermType,
     },
     UnsupportedAtom {
-        atom_value: String,
+        position: usize,
+        atom: Atom,
     },
     UnsupportedDataType {
         term_type: TermType,
@@ -616,9 +617,9 @@ impl Display for XqliteError {
                 "Expected a list of cancel tokens: {} ({value_type:?})",
                 refusal_text(refusal)
             ),
-            XqliteError::UnsupportedAtom { atom_value } => write!(
+            XqliteError::UnsupportedAtom { position, atom } => write!(
                 f,
-                "Unsupported atom value '{atom_value}'. Allowed values: nil, true, false"
+                "parameter {position} is the atom {atom:?}. Allowed atoms: nil, true, false"
             ),
             XqliteError::UnsupportedDataType { term_type } => {
                 let name = match term_type {
@@ -933,8 +934,11 @@ impl Encoder for XqliteError {
             } => {
                 encode_list_refusal(env, atoms::invalid_cancel_tokens(), refusal, *value_type)
             }
-            XqliteError::UnsupportedAtom { atom_value } => {
-                (atoms::unsupported_atom(), atom_value).encode(env)
+            XqliteError::UnsupportedAtom { position, atom } => {
+                let map = map_new(env)
+                    .map_put(atoms::position(), position)
+                    .and_then(|map| map.map_put(atoms::atom(), atom));
+                tagged_map(env, atoms::unsupported_atom(), map)
             }
             XqliteError::UnsupportedDataType { term_type } => (
                 atoms::unsupported_data_type(),

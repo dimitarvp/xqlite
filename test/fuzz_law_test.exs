@@ -24,11 +24,10 @@ defmodule Xqlite.FuzzLawTest do
   so under `</dev/null` it stops before the first call.
 
   Left out: the functions hidden from the docs, which are no public API;
-  `Xqlite.Pragma.query_to_pragma_result/1`, which only converts the library's
-  own answers; `Xqlite.TypeExtension.encode_value/2` and `decode_value/2`,
-  whose caller vouches for the extension list; and the atom `:hard_heap_limit`,
-  because a small hard heap limit binds the whole OS process for good and
-  every later open fails.
+  `Xqlite.TypeExtension.encode_value/2` and `decode_value/2`, whose caller
+  vouches for the extension list; and the atom `:hard_heap_limit`, because a
+  small hard heap limit binds the whole OS process for good and every later
+  open fails.
   """
 
   use ExUnit.Case, async: true

@@ -151,10 +151,20 @@ defmodule Xqlite.OpenOptsTest do
       NIF.close(conn)
     end
 
-    test "busy_timeout :infinity sets max int" do
+    test "busy_timeout :infinity stores max int, through the option and both setters" do
       {:ok, conn} = Xqlite.open_in_memory(busy_timeout: :infinity)
-      {:ok, timeout} = NIF.get_pragma(conn, "busy_timeout")
-      assert timeout == 2_147_483_647
+      assert {:ok, 2_147_483_647} = Xqlite.get_busy_timeout(conn)
+
+      for put <- [
+            &Xqlite.put_busy_timeout(conn, &1),
+            &Xqlite.Pragma.put(conn, :busy_timeout, &1),
+            &Xqlite.Pragma.put(conn, "BUSY_TIMEOUT", &1, [])
+          ] do
+        assert :ok = put.(0)
+        assert :ok = put.(:infinity)
+        assert {:ok, 2_147_483_647} = Xqlite.get_busy_timeout(conn)
+      end
+
       NIF.close(conn)
     end
 

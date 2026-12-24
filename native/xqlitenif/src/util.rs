@@ -263,11 +263,11 @@ fn elixir_term_to_rusqlite_value<'a>(
             } else if term == false_().to_term(env) {
                 Ok(Value::Integer(0))
             } else {
-                Err(XqliteError::UnsupportedAtom {
-                    atom_value: term
-                        .atom_to_string()
-                        .unwrap_or_else(|_| format!("{term:?}")),
-                })
+                Err(term
+                    .decode::<Atom>()
+                    .map_or(XqliteError::UnsupportedDataType { term_type }, |atom| {
+                        XqliteError::UnsupportedAtom { position, atom }
+                    }))
             }
         }
         // SQLite stores an integer in 64 signed bits and Elixir's have no

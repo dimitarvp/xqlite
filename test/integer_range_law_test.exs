@@ -12,6 +12,9 @@ defmodule Xqlite.IntegerRangeLawTest do
 
   The boundaries themselves are inside the range and bind like any other
   number: `-9223372036854775808` and `9223372036854775807`.
+
+  An atom other than `nil`, `true` and `false` has no SQLite value either, and
+  is refused the same way: `{:error, {:unsupported_atom, %{position: n, atom: atom}}}`.
   """
 
   use ExUnit.Case, async: true
@@ -89,20 +92,26 @@ defmodule Xqlite.IntegerRangeLawTest do
       check all(
               count <- integer(1..4),
               position <- integer(1..count),
-              value <- out_of_range(),
+              {tag, value, details} <- refused_value(),
               shape <- member_of([:positional, :named]),
               function <- member_of(@functions),
-              max_runs: 2000
+              max_runs: 4000
             ) do
         reseed(conn)
         sql = sql_for(shape, count)
         params = params_for(shape, count, position, value)
 
-        assert {function, {:error, {:integer_out_of_range, %{position: position}}}} ==
+        assert {function, {:error, {tag, Map.put(details, :position, position)}}} ==
                  {function, call(function, conn, sql, params)}
 
         assert "seed" == stored(conn)
       end
+    end
+
+    test "the anchor: an unsupported atom is refused by its position", %{conn: conn} do
+      refused = {:error, {:unsupported_atom, %{position: 2, atom: :active}}}
+      assert refused == Xqlite.query(conn, "SELECT ?1, ?2", [nil, :active])
+      assert refused == Xqlite.query(conn, "SELECT :a, :b", a: true, b: :active)
     end
 
     property "the raw PRAGMA setter refuses it whatever the number", %{conn: conn} do
@@ -111,6 +120,16 @@ defmodule Xqlite.IntegerRangeLawTest do
                  NIF.set_pragma(conn, "user_version", value)
       end
     end
+  end
+
+  defp refused_value do
+    atoms = one_of([atom(:alphanumeric), member_of([:"", :café, :"a\0b"])])
+    unsupported = filter(atoms, &(&1 not in [nil, true, false]))
+
+    one_of([
+      map(out_of_range(), &{:integer_out_of_range, &1, %{}}),
+      map(unsupported, &{:unsupported_atom, &1, %{atom: &1}})
+    ])
   end
 
   # Just past each end of the range, and powers of two far beyond both.

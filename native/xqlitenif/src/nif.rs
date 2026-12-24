@@ -1949,6 +1949,11 @@ fn backup_with_progress<'a>(
     pages_per_step: i32,
     cancel_tokens_term: Term<'a>,
 ) -> Term<'a> {
+    let cancel_flags = match crate::cancel::decode_tokens(cancel_tokens_term) {
+        Ok(flags) => flags,
+        Err(e) => return (error(), e).encode(env),
+    };
+
     // A non-positive step count is out of the documented `pos_integer()`
     // contract: `sqlite3_backup_step(0)` copies nothing yet reports "more", so
     // the loop would spin forever — pinning the connection Mutex and flooding
@@ -1960,11 +1965,6 @@ fn backup_with_progress<'a>(
         )
             .encode(env);
     }
-
-    let cancel_flags = match crate::cancel::decode_tokens(cancel_tokens_term) {
-        Ok(flags) => flags,
-        Err(e) => return (error(), e).encode(env),
-    };
 
     let result = connection::with_conn(&handle, |conn| {
         crate::schema::require_schema(conn, &schema)?;

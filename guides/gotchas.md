@@ -183,6 +183,56 @@ avoids it: 14 ms at 2 048 names, 193 ms at 8 192 and 3 023 ms at 32 766. The
 same statement written with bare `?` prepares in 1.0, 4.7 and 20.7 ms. For a
 statement with thousands of parameters, write `?` and bind a positional list.
 
+### A double-quoted name that is no column is an error
+
+In SQL, single quotes hold a text and double quotes hold a name. SQLite as it
+ships forgives the mix-up: a double-quoted word that matches no column is read
+as a text. xqlite's bundled SQLite is built with `SQLITE_DQS=0`, which turns
+that off, so a mistyped name is an error:
+
+```elixir
+{:ok, conn} = Xqlite.open_in_memory()
+:ok = Xqlite.execute_batch(conn, "CREATE TABLE users (name TEXT)")
+
+{:error, {:sql_input_error, details}} = Xqlite.query(conn, ~s|SELECT "nmae" FROM users|)
+Map.delete(details, :message)
+#=> %{code: 1, offset: 7, sql: "SELECT \"nmae\" FROM users"}
+```
+
+`details.message` is SQLite's own text, which ends with a hint: "should this be
+a string literal in single-quotes?".
+
+Without the flag that query returns the text `nmae` once per row, and
+`CREATE INDEX i ON users("nmae")` builds an index on a constant and returns
+`:ok`. One place still reads a double-quoted word as a text, because SQLite's
+grammar does so whatever the flag says: the word after `DEFAULT` in a column
+definition (`b TEXT DEFAULT "word"`).
+
+A database file made by another program can hold such a text in its stored
+schema. The file opens and its tables read and write, but:
+
+- a view that holds such a text returns an error when it is queried, and a
+  trigger that holds one when it fires. The reason is `:sqlite_failure`, not
+  `:sql_input_error`: the text is not in the statement you sent, so SQLite has
+  no offset to give.
+- while such a text stands in a `CHECK` or an index, `VACUUM` and
+  `Xqlite.enable_strict_table/2` return an error.
+- while one stands anywhere in the stored schema, `ALTER TABLE` with `RENAME`
+  or `DROP COLUMN` returns an error, on every table. Its message names the
+  object: `error in index i: no such column: "none" ...`.
+
+To repair such a file, drop each view, trigger and index that holds such a text
+and create it again with single quotes; for a `CHECK`, create the table again
+under a new name, copy the rows, drop the old table and rename the new one.
+SQLite does not look up the names in the body of a view or a trigger when it is
+created, so one created today with a wrong name in it, quoted or bare, is
+stored and returns these errors later.
+
+SQLite's own page calls the fallback a misfeature and recommends the flag:
+*"Application developers are encouraged to compile using -DSQLITE_DQS=0 in
+order to disable the double-quoted string literal misfeature by default."* See
+[SQLite — Quirks, Caveats, and Gotchas](https://www.sqlite.org/quirks.html#dblquote).
+
 ## Streaming
 
 ### A stream row is a map: alias columns that share a name

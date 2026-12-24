@@ -53,12 +53,12 @@ defmodule Xqlite.NIF.ProgressHookTest do
         {:ok, closed} = Xqlite.open_in_memory()
         :ok = Xqlite.close(closed)
         unregisters = [&Xqlite.unregister_progress_hook/2, &Xqlite.unregister_busy_observer/2]
-        assert :ok = Xqlite.unregister_progress_hook(conn, 2 ** 64)
-        assert_raise FunctionClauseError, fn -> Xqlite.unregister_progress_hook(conn, -1) end
+        rejected = {:error, {:invalid_hook_handle, 2 ** 64}}
+        assert ^rejected = Xqlite.unregister_progress_hook(conn, 2 ** 64)
+        assert ^rejected = Xqlite.unregister_progress_hook(closed, 2 ** 64)
+        assert_raise FunctionClauseError, fn -> hd(unregisters).(conn, 1.0) end
 
-        check all(exponent <- integer(0..200), offset <- integer(0..1000), max_runs: 2000) do
-          handle = 2 ** exponent + offset - 1
-
+        check all(handle <- integer(0..(2 ** 64 - 1)), max_runs: 2000) do
           for unregister <- unregisters do
             assert :ok = unregister.(conn, handle)
             assert {:error, :connection_closed} = unregister.(closed, handle)

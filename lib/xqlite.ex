@@ -38,7 +38,7 @@ defmodule Xqlite do
                         type: :timeout,
                         default: 5_000,
                         doc:
-                          "Milliseconds to wait when the database is locked. `:infinity` stores 2_147_483_647 ms, about 24.8 days, the most SQLite takes; only this option takes `:infinity`, while `Xqlite.Pragma.put/3` and `put_busy_timeout/2` reject it. Every connection already starts at 5000 ms before this is applied, so a connection nobody configures still waits that long."
+                          "Milliseconds to wait when the database is locked. `:infinity` is not forever: it stores 2_147_483_647 ms, about 24.8 days, the most SQLite takes, here as in `Xqlite.Pragma.put/3` and `put_busy_timeout/2`. Every connection already starts at 5000 ms before this is applied, so a connection nobody configures still waits that long."
                       ],
                       foreign_keys: [
                         type: :boolean,
@@ -93,16 +93,14 @@ defmodule Xqlite do
     :mmap_size
   ]
 
-  @largest_hook_handle 18_446_744_073_709_551_615
-
   @typedoc """
   A value a result row can hold.
 
   A REAL that is not finite reads back as `:positive_infinity` or
   `:negative_infinity`, and a REAL that is NaN reads back as `nil` — SQLite
   stores a computed NaN as NULL. Neither atom can be bound as a parameter:
-  the binder answers `{:error, {:unsupported_atom, name}}` for both. What a
-  parameter can be is `t:param_value/0`.
+  the binder answers `{:error, {:unsupported_atom, %{position: n, atom: atom}}}`
+  for both. What a parameter can be is `t:param_value/0`.
   """
   @type sqlite_value ::
           integer() | float() | binary() | :positive_infinity | :negative_infinity | nil
@@ -241,7 +239,8 @@ defmodule Xqlite do
   `:port`, `:reference` or `:tuple`. `:bitstring` is a value whose bit size is
   not a whole number of bytes — a binary is stored as TEXT or BLOB, so the atom
   is never `:binary` — and an atom other than `nil`, `true` and `false` has its
-  own shape, `{:unsupported_atom, text}`.
+  own shape, `:unsupported_atom`, with the atom in `:atom` and its one-based place
+  in the parameter list, where a keyword pair is one parameter, in `:position`.
 
   Four shapes are about the parameter list itself, all answered before a value
   is bound. `:invalid_parameter_count` is a positional list whose length is
@@ -275,6 +274,9 @@ defmodule Xqlite do
   other side of the same limit: SQLite met it while it ran — a row it was
   building, a concatenation, a column read. SQLite defines no extended code
   for this result today, so its `:code` is the plain one, 18.
+
+  `:invalid_hook_handle` is an integer given to an `unregister_*` function that no
+  hook handle can be: negative, or above 18_446_744_073_709_551_615.
 
   `:invalid_limit_category` is an atom naming none of the sixteen limits
   `Xqlite.get_limit/2` takes, and `:invalid_limit_value` a limit value outside
@@ -391,6 +393,7 @@ defmodule Xqlite do
           | {:invalid_column_type,
              %{column: non_neg_integer(), name: String.t(), sqlite_type: atom()}}
           | {:invalid_conflict_strategy, atom()}
+          | {:invalid_hook_handle, integer()}
           | {:invalid_image,
              %{
                reason: :not_a_database | :malformed | :read_only_image | :encoding_mismatch,
@@ -461,7 +464,7 @@ defmodule Xqlite do
              }}
           | {:unexpected_value, integer()}
           | {:unknown_pragma, atom() | String.t()}
-          | {:unsupported_atom, String.t()}
+          | {:unsupported_atom, %{position: pos_integer(), atom: atom()}}
           | {:unsupported_data_type, atom()}
           | {:utf8_error, %{column: non_neg_integer(), message: String.t()}}
           | {:value_too_large, %{byte_size: non_neg_integer(), limit: non_neg_integer()}}
@@ -773,9 +776,6 @@ defmodule Xqlite do
   end
 
   defp check_open_values([], checked), do: {:ok, checked}
-
-  defp check_open_values([{:busy_timeout, :infinity} | rest], checked),
-    do: check_open_values(rest, [{:busy_timeout, 2_147_483_647} | checked])
 
   defp check_open_values([{key, value} | rest], checked) do
     case Xqlite.Pragma.check_value(key, value) do
@@ -2904,13 +2904,14 @@ defmodule Xqlite do
   @doc """
   Unregisters a busy-contention observer by handle.
 
-  Idempotent — an unknown or already-removed handle is a no-op. Every
-  non-negative integer is taken, one past 64 bits too, which nothing ever
-  issued; a closed connection returns `{:error, :connection_closed}`.
+  Idempotent — an unknown or already-removed handle is a no-op that returns
+  `:ok`. An integer no handle can be, negative or above
+  18_446_744_073_709_551_615, returns `{:error, {:invalid_hook_handle, handle}}`
+  and removes nothing; a closed connection returns `{:error, :connection_closed}`.
   """
   @spec unregister_busy_observer(conn(), non_neg_integer()) :: :ok | error()
-  def unregister_busy_observer(conn, handle) when is_integer(handle) and handle >= 0 do
-    XqliteNIF.unregister_busy_observer(conn, min(handle, @largest_hook_handle))
+  def unregister_busy_observer(conn, handle) when is_integer(handle) do
+    unregister_handle(handle, &XqliteNIF.unregister_busy_observer(conn, &1))
   end
 
   @doc """
@@ -2922,17 +2923,17 @@ defmodule Xqlite do
   wait, and `ms` applies once `remove_busy_policy/1` runs.
 
   `ms` is the timeout in milliseconds. `0` disables the timeout entirely
-  (SQLite returns `SQLITE_BUSY` immediately on contention). SQLite stores
-  the timeout as a 32-bit integer, so anything but an integer from `0` to
-  `2_147_483_647` (about 24.8 days) returns `{:error, {:invalid_pragma_value,
-  %{pragma: :busy_timeout, value: ms}}}` before anything reaches SQLite, the
-  answer `Xqlite.Pragma.put/3` gives for the same value; the `:busy_timeout` option of `open/2`
+  (SQLite returns `SQLITE_BUSY` immediately on contention). `:infinity` is not
+  forever: it stores 2_147_483_647 ms, about 24.8 days, the most SQLite takes.
+  Any other term but an integer from `0` to `2_147_483_647` returns
+  `{:error, {:invalid_pragma_value, %{pragma: :busy_timeout, value: ms}}}` before
+  anything reaches SQLite, as `Xqlite.Pragma.put/3` does; the `:busy_timeout` option of `open/2`
   and `open_in_memory/1` answers `{:error, {:invalid_option, %{key: :busy_timeout, value: ms,
-  reason: :invalid_value}}}` for it, except `:infinity`, which they take as 2_147_483_647.
+  reason: :invalid_value}}}` for it.
 
   It runs no SQL, so no authorizer is consulted; a `PRAGMA busy_timeout = N` in SQL sets it too.
   """
-  @spec put_busy_timeout(conn(), non_neg_integer()) :: :ok | error()
+  @spec put_busy_timeout(conn(), timeout()) :: :ok | error()
   def put_busy_timeout(conn, ms) do
     with {:ok, ms} <- Xqlite.Pragma.check_value(:busy_timeout, ms) do
       XqliteNIF.set_busy_timeout(conn, ms)
@@ -3172,16 +3173,17 @@ defmodule Xqlite do
     end
   end
 
-  @doc """
-  Unregisters a progress-tick subscriber by handle.
+  defp unregister_handle(handle, unregister) do
+    case handle in @u64 do
+      true -> unregister.(handle)
+      false -> {:error, {:invalid_hook_handle, handle}}
+    end
+  end
 
-  Idempotent — unregistering an unknown handle returns `:ok`, for every
-  non-negative integer, one past 64 bits too. Returns
-  `{:error, :connection_closed}` if the connection is closed.
-  """
+  @doc "Unregisters a progress-tick subscriber by handle, as `unregister_busy_observer/2` does."
   @spec unregister_progress_hook(conn(), non_neg_integer()) :: :ok | error()
-  def unregister_progress_hook(conn, handle) when is_integer(handle) and handle >= 0 do
-    XqliteNIF.unregister_progress_hook(conn, min(handle, @largest_hook_handle))
+  def unregister_progress_hook(conn, handle) when is_integer(handle) do
+    unregister_handle(handle, &XqliteNIF.unregister_progress_hook(conn, &1))
   end
 
   @doc """
@@ -3208,8 +3210,8 @@ defmodule Xqlite do
 
   @doc "Unregisters a row-change subscriber by handle, as `unregister_busy_observer/2` does."
   @spec unregister_update_hook(conn(), non_neg_integer()) :: :ok | error()
-  def unregister_update_hook(conn, handle) when is_integer(handle) and handle >= 0 do
-    XqliteNIF.unregister_update_hook(conn, min(handle, @largest_hook_handle))
+  def unregister_update_hook(conn, handle) when is_integer(handle) do
+    unregister_handle(handle, &XqliteNIF.unregister_update_hook(conn, &1))
   end
 
   @doc """
@@ -3235,8 +3237,8 @@ defmodule Xqlite do
 
   @doc "Unregisters a WAL subscriber by handle, as `unregister_busy_observer/2` does."
   @spec unregister_wal_hook(conn(), non_neg_integer()) :: :ok | error()
-  def unregister_wal_hook(conn, handle) when is_integer(handle) and handle >= 0 do
-    XqliteNIF.unregister_wal_hook(conn, min(handle, @largest_hook_handle))
+  def unregister_wal_hook(conn, handle) when is_integer(handle) do
+    unregister_handle(handle, &XqliteNIF.unregister_wal_hook(conn, &1))
   end
 
   @doc """
@@ -3259,8 +3261,8 @@ defmodule Xqlite do
 
   @doc "Unregisters a commit subscriber by handle, as `unregister_busy_observer/2` does."
   @spec unregister_commit_hook(conn(), non_neg_integer()) :: :ok | error()
-  def unregister_commit_hook(conn, handle) when is_integer(handle) and handle >= 0 do
-    XqliteNIF.unregister_commit_hook(conn, min(handle, @largest_hook_handle))
+  def unregister_commit_hook(conn, handle) when is_integer(handle) do
+    unregister_handle(handle, &XqliteNIF.unregister_commit_hook(conn, &1))
   end
 
   @doc """
@@ -3285,8 +3287,8 @@ defmodule Xqlite do
 
   @doc "Unregisters a rollback subscriber by handle, as `unregister_busy_observer/2` does."
   @spec unregister_rollback_hook(conn(), non_neg_integer()) :: :ok | error()
-  def unregister_rollback_hook(conn, handle) when is_integer(handle) and handle >= 0 do
-    XqliteNIF.unregister_rollback_hook(conn, min(handle, @largest_hook_handle))
+  def unregister_rollback_hook(conn, handle) when is_integer(handle) do
+    unregister_handle(handle, &XqliteNIF.unregister_rollback_hook(conn, &1))
   end
 
   @doc """
@@ -3308,10 +3310,10 @@ defmodule Xqlite do
     register_tagged(opts, &XqliteNIF.register_log_hook(pid, &1))
   end
 
-  @doc "Unregisters a log subscriber by handle; an unknown handle, of any size, is a no-op."
+  @doc "Unregisters a log subscriber by handle, judged as `unregister_busy_observer/2` judges it."
   @spec unregister_log_hook(non_neg_integer()) :: :ok | error()
-  def unregister_log_hook(handle) when is_integer(handle) and handle >= 0 do
-    XqliteNIF.unregister_log_hook(min(handle, @largest_hook_handle))
+  def unregister_log_hook(handle) when is_integer(handle) do
+    unregister_handle(handle, &XqliteNIF.unregister_log_hook/1)
   end
 
   @doc """

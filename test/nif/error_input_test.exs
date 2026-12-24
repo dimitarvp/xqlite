@@ -62,7 +62,7 @@ defmodule Xqlite.NIF.ErrorInputTest do
         sql = "SELECT * FROM error_input_test WHERE id = :id;"
         invalid_keyword_list = [:not_a_keyword_list]
 
-        assert {:error, {:unsupported_atom, "not_a_keyword_list"}} =
+        assert {:error, {:unsupported_atom, %{position: 1, atom: :not_a_keyword_list}}} =
                  NIF.query(conn, sql, invalid_keyword_list)
       end
 
@@ -83,7 +83,7 @@ defmodule Xqlite.NIF.ErrorInputTest do
         sql = "INSERT INTO error_input_test (data) VALUES (?1);"
         params = [:unsupported_atom_value]
 
-        assert {:error, {:unsupported_atom, "unsupported_atom_value"}} =
+        assert {:error, {:unsupported_atom, %{position: 1, atom: :unsupported_atom_value}}} =
                  NIF.execute(conn, sql, params)
       end
 
@@ -92,7 +92,7 @@ defmodule Xqlite.NIF.ErrorInputTest do
         sql = "SELECT * FROM error_input_test WHERE data = ?1;"
         params = [:unsupported_atom_value]
 
-        assert {:error, {:unsupported_atom, "unsupported_atom_value"}} =
+        assert {:error, {:unsupported_atom, %{position: 1, atom: :unsupported_atom_value}}} =
                  NIF.query(conn, sql, params)
       end
 

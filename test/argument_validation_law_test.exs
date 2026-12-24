@@ -53,7 +53,7 @@ defmodule Xqlite.ArgumentValidationLawTest do
 
   defp non_timeout_term do
     StreamData.one_of([
-      StreamData.filter(any_term(), fn term -> term not in 0..2_147_483_647 end),
+      StreamData.filter(any_term(), &(&1 not in 0..2_147_483_647 and &1 != :infinity)),
       StreamData.integer(2_147_483_648..(2 ** 70)),
       StreamData.integer(-(2 ** 70)..-1)
     ])
@@ -159,7 +159,7 @@ defmodule Xqlite.ArgumentValidationLawTest do
       end
     end
 
-    property "put_busy_timeout/2 and the raw set_pragma/3 reject every term that is not an integer from 0 to 2^31 - 1",
+    property "put_busy_timeout/2 and the raw set_pragma/3 reject every term that is neither :infinity nor an integer from 0 to 2^31 - 1",
              %{conn: conn} do
       check all(
               ms <- non_timeout_term(),
@@ -174,7 +174,7 @@ defmodule Xqlite.ArgumentValidationLawTest do
       end
     end
 
-    test "the raw set_pragma/3 takes for busy_timeout what put_busy_timeout/2 takes",
+    test "the raw set_pragma/3 takes for busy_timeout what put_busy_timeout/2 takes, :infinity aside",
          %{conn: conn} do
       :ok = Xqlite.put_busy_timeout(conn, 1234)
       refused = [-1, -(2 ** 31), 2 ** 31, 2 ** 64, -(2 ** 70), :infinity, true, nil, "abc"]

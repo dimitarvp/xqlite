@@ -44,6 +44,9 @@ here is optional on a bump that changes the bundled SQLite version.
    - `ENABLE_STMT_SCANSTATUS` present (explain_analyze needs it; set
      via the cargo `[env]` section, and cargo must run from the crate
      directory, not via `--manifest-path`).
+   - `DQS=0` present (set in the same place; with it a double-quoted
+     name that is no column is an error, never a text.
+     `test/double_quoted_name_law_test.exs` fails without it).
    - `ENABLE_MEMORY_MANAGEMENT` ABSENT (with it, the page caches of all
      connections in a process form one group behind one lock; without it,
      each cache is its own group and has no such lock. The price: SQLite

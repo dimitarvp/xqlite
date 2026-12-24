@@ -18,8 +18,7 @@ defmodule Xqlite.FuzzChild do
                ~w(' " a'b t"x ] `)
   @table "CREATE TABLE t(id INTEGER PRIMARY KEY, b BLOB, x TEXT); " <>
            "INSERT INTO t VALUES (1, zeroblob(64), 'a')"
-  @left_out ~w(Xqlite.Pragma.query_to_pragma_result/1 Xqlite.TypeExtension.encode_value/2
-               Xqlite.TypeExtension.decode_value/2)
+  @left_out ~w(Xqlite.TypeExtension.encode_value/2 Xqlite.TypeExtension.decode_value/2)
   @steps [{Xqlite, :step, 1}, {XqliteNIF, :stmt_step, 1}]
   @fetches [{XqliteNIF, :stream_fetch, 2}, {XqliteNIF, :stream_fetch_cancellable, 3}]
   {:ok, types} = Code.Typespec.fetch_types(Xqlite)
