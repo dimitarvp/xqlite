@@ -1400,7 +1400,7 @@ defmodule XqliteNIF do
 
   Leaves the retry policy in place; `0` disables waiting; no SQL runs, so no authorizer is asked.
 
-  Returns `:ok`. A value above `2_147_483_647`, which SQLite cannot store,
+  Returns `:ok`. An integer below `0` or above `2_147_483_647`, at any size,
   returns `{:error, {:invalid_pragma_value, %{pragma: :busy_timeout, value:
   ms}}}` and changes nothing.
   """

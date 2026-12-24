@@ -18,9 +18,10 @@ use crate::transaction;
 use crate::util::{MaybeTextArg, NameOrAll, TextArg, singular_ok_or_error_tuple};
 use rusqlite::Connection;
 use rusqlite::ffi;
+use rusqlite::serialize::OwnedData;
 use rusqlite::session::ConflictAction;
 use rustler::{
-    Encoder, Env, ResourceArc, Term,
+    Encoder, Env, NifResult, ResourceArc, Term, TermType,
     types::{
         atom::{error, ok},
         map::map_new,
@@ -28,7 +29,7 @@ use rustler::{
 };
 use std::io::Cursor;
 use std::mem::DropGuard;
-use std::ptr::null_mut;
+use std::ptr::{NonNull, null_mut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -364,10 +365,20 @@ fn unregister_busy_observer(
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
-fn set_busy_timeout(env: Env<'_>, handle: ResourceArc<XqliteConn>, ms: u64) -> Term<'_> {
+fn set_busy_timeout<'a>(
+    env: Env<'a>,
+    handle: ResourceArc<XqliteConn>,
+    ms: Term<'a>,
+) -> NifResult<Term<'a>> {
+    let in_range = |ms: u64| ms <= std::ffi::c_int::MAX as u64;
+    if ms.get_type() == TermType::Integer && !ms.decode().is_ok_and(in_range) {
+        let refused = crate::error::invalid_pragma_value(env, atoms::busy_timeout(), ms);
+        return Ok((error(), refused).encode(env));
+    }
+    let ms = ms.decode()?;
     let result =
         connection::with_conn(&handle, |conn| busy_handler::set_timeout(conn, &handle, ms));
-    singular_ok_or_error_tuple(env, result)
+    Ok(singular_ok_or_error_tuple(env, result))
 }
 
 /// Takes its arguments as terms: a statement or stream stands for its connection,
@@ -1733,8 +1744,7 @@ fn deserialize<'a>(
         judge_image(bytes, read_only)?;
         judge_image_encoding(conn, &handle.busy_flags, &schema, bytes)?;
         crate::progress_dispatch::require_idle(conn)?;
-        let image = rollback_image(bytes);
-        conn.deserialize_read_exact(schema.as_str(), image, bytes.len(), read_only)?;
+        conn.deserialize(schema.as_str(), rollback_image(bytes)?, read_only)?;
         // SAFETY: with_conn_mut holds the Mutex, so `handle()` is the live `sqlite3*`.
         let swap_sql_length = |value| unsafe {
             ffi::sqlite3_limit(conn.handle(), ffi::SQLITE_LIMIT_SQL_LENGTH, value)
@@ -1770,7 +1780,7 @@ fn judge_image(bytes: &[u8], read_only: bool) -> Result<(), XqliteError> {
     }
     let mut scratch = Connection::open_in_memory()?;
     scratch
-        .deserialize_read_exact("main", rollback_image(bytes), bytes.len(), true)
+        .deserialize("main", rollback_image(bytes)?, true)
         .and_then(|()| scratch.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(())))
         .map_err(|err| match err {
             rusqlite::Error::SqliteFailure(failure, _)
@@ -1832,15 +1842,24 @@ fn judge_image_encoding(
 /// The image as SQLite gets it: header bytes 18 and 19 set to 1 where they
 /// read 2. A WAL database's image carries 2, which SQLite's memory storage
 /// cannot open, and SQLite documents this change before a deserialize.
-fn rollback_image(bytes: &[u8]) -> impl std::io::Read + '_ {
-    use std::io::Read;
-    let (head, rest) = bytes.split_at(bytes.len().min(18));
-    let (versions, tail) = rest.split_at(rest.len().min(2));
-    let versions: Vec<u8> = versions
-        .iter()
-        .map(|&version| if version == 2 { 1 } else { version })
-        .collect();
-    head.chain(Cursor::new(versions)).chain(tail)
+/// Its buffer is longer by the zeroed spare bytes SQLite's header advises, which
+/// a malformed image can make SQLite read; they count in no size SQLite is told.
+fn rollback_image(bytes: &[u8]) -> rusqlite::Result<OwnedData> {
+    const SPARE_BYTES: usize = 20;
+    let no_memory =
+        || rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_NOMEM), None);
+    // SAFETY: the buffer is from `sqlite3_malloc64` and holds the image and the spare bytes.
+    let mut image = unsafe {
+        let buffer = ffi::sqlite3_malloc64((bytes.len() + SPARE_BYTES) as u64).cast::<u8>();
+        let owned = NonNull::new(buffer).ok_or_else(no_memory)?;
+        buffer.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+        buffer.add(bytes.len()).write_bytes(0, SPARE_BYTES);
+        OwnedData::from_raw_nonnull(owned, bytes.len())
+    };
+    for version in image.iter_mut().skip(18).take(2).filter(|v| **v == 2) {
+        *version = 1;
+    }
+    Ok(image)
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
@@ -2237,4 +2256,44 @@ fn blob_reopen<'a>(
 #[rustler::nif(schedule = "DirtyIo")]
 fn blob_close<'a>(env: Env<'a>, blob_handle: ResourceArc<XqliteBlob>) -> Term<'a> {
     singular_ok_or_error_tuple(env, blob::close(&blob_handle))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_loaded_image_has_twenty_zeroed_bytes_behind_it() {
+        let mut source = Connection::open_in_memory().expect("an open connection");
+        source.execute_batch("CREATE TABLE t (a)").expect("a table");
+        let bytes = source.serialize("main").expect("an image").to_vec();
+
+        for read_only in [true, false] {
+            let mut conn = Connection::open_in_memory().expect("an open connection");
+            // SAFETY: the buffer is checked for NULL, filled to its size and freed once, so
+            // that the load's own allocation most likely starts from bytes that are not zero.
+            unsafe {
+                let dirty = ffi::sqlite3_malloc64(bytes.len() as u64 + 20);
+                assert!(!dirty.is_null());
+                dirty.write_bytes(0xAA, bytes.len() + 20);
+                ffi::sqlite3_free(dirty);
+            }
+            let image = rollback_image(&bytes).expect("a buffer");
+            conn.deserialize("main", image, read_only)
+                .expect("a loaded image");
+
+            let mut told = 0;
+            // SAFETY: NOCOPY answers the buffer SQLite keeps while `conn` is open, and the
+            // bytes behind the image are read only once `sqlite3_msize` counts them in.
+            let spare = unsafe {
+                let flags = ffi::SQLITE_SERIALIZE_NOCOPY;
+                let held =
+                    ffi::sqlite3_serialize(conn.handle(), c"main".as_ptr(), &mut told, flags);
+                assert!(ffi::sqlite3_msize(held.cast()) >= bytes.len() as u64 + 20);
+                std::slice::from_raw_parts(held.add(bytes.len()), 20)
+            };
+            assert_eq!(told, bytes.len() as i64);
+            assert_eq!(spare, [0; 20]);
+        }
+    }
 }

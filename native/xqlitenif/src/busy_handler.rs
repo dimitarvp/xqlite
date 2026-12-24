@@ -1,4 +1,3 @@
-use crate::atoms;
 use crate::authorizer;
 use crate::connection::XqliteConn;
 use crate::error::XqliteError;
@@ -160,13 +159,6 @@ fn read_busy_timeout(conn: &Connection, flags: &BusySlotFlags) -> Result<u64, Xq
     })
 }
 
-pub(crate) fn busy_timeout_c_int(timeout_ms: u64) -> Result<c_int, XqliteError> {
-    c_int::try_from(timeout_ms).map_err(|_| XqliteError::InvalidPragmaValue {
-        pragma: atoms::busy_timeout(),
-        value: timeout_ms,
-    })
-}
-
 /// Send `{:xqlite_busy, retries, elapsed_ms}` to `pid`. Fire-and-forget.
 ///
 /// # Safety
@@ -262,7 +254,6 @@ pub(crate) fn set_timeout(
     handle: &XqliteConn,
     timeout_ms: u64,
 ) -> Result<(), XqliteError> {
-    busy_timeout_c_int(timeout_ms)?;
     let mut next = snapshot(handle);
     next.fallback_timeout_ms = timeout_ms;
     swap_in(conn, handle, next)

@@ -337,10 +337,6 @@ pub(crate) enum XqliteError {
         limit: usize,
     },
     InvalidPragmaName(Vec<u8>),
-    InvalidPragmaValue {
-        pragma: Atom,
-        value: u64,
-    },
     InvalidTransactionMode {
         mode: Atom,
     },
@@ -763,9 +759,6 @@ impl Display for XqliteError {
                     String::from_utf8_lossy(name)
                 )
             }
-            XqliteError::InvalidPragmaValue { pragma: _, value } => {
-                write!(f, "Invalid pragma value {value}")
-            }
             XqliteError::InvalidTransactionMode { mode: _ } => {
                 write!(
                     f,
@@ -1150,9 +1143,6 @@ impl Encoder for XqliteError {
                 }
             }
             XqliteError::InvalidPragmaName(name) => encode_pragma_name(env, name),
-            XqliteError::InvalidPragmaValue { pragma, value } => {
-                invalid_pragma_value(env, *pragma, value.encode(env))
-            }
             XqliteError::InvalidTransactionMode { mode } => {
                 (atoms::invalid_transaction_mode(), *mode).encode(env)
             }

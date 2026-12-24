@@ -195,14 +195,29 @@ defmodule Xqlite.ArgumentValidationLawTest do
       assert {:ok, ^size} = NIF.get_pragma(conn, "cache_size")
     end
 
-    property "the raw setters reject a busy timeout past 2^31 - 1 and keep the wait",
+    property "the raw setters reject every integer outside 0 to 2^31 - 1 as a busy timeout and keep the wait",
              %{conn: conn} do
-      check all(ms <- StreamData.integer(2_147_483_648..@usize_max), max_runs: 2000) do
+      above = [2_147_483_648..@usize_max, (@usize_max + 1)..(2 ** 300)]
+      below = [-(2 ** 63)..-1, -(2 ** 300)..(-(2 ** 63) - 1)]
+      outside = Enum.map(above ++ below, &StreamData.integer/1)
+
+      check all(ms <- StreamData.one_of(outside), max_runs: 2000) do
         rejected = {:error, {:invalid_pragma_value, %{pragma: :busy_timeout, value: ms}}}
         assert {:ok, before} = NIF.get_pragma(conn, "busy_timeout")
         assert ^rejected = NIF.set_busy_timeout(conn, ms)
         assert ^rejected = NIF.set_pragma(conn, "busy_timeout", ms)
         assert {:ok, ^before} = NIF.get_pragma(conn, "busy_timeout")
+      end
+    end
+
+    test "the raw set_busy_timeout/2 rejects -1 and 2^64 and keeps the wait", %{conn: conn} do
+      :ok = NIF.set_busy_timeout(conn, 1234)
+
+      for ms <- [-1, 2 ** 64] do
+        assert {:error, {:invalid_pragma_value, %{pragma: :busy_timeout, value: ^ms}}} =
+                 NIF.set_busy_timeout(conn, ms)
+
+        assert {:ok, 1234} = NIF.get_pragma(conn, "busy_timeout")
       end
     end
 

@@ -99,6 +99,10 @@ defmodule Xqlite.BadInputAnswersTest do
       assert_raise ArgumentError, fn -> XqliteNIF.cancel_operation(make_ref()) end
       assert_raise ArgumentError, fn -> XqliteNIF.stream_close(:bad) end
       assert_raise ArgumentError, fn -> XqliteNIF.stream_close(conn) end
+
+      for term <- ["5000", 3.0e9, :infinity, nil, [], %{}] do
+        assert_raise ArgumentError, fn -> XqliteNIF.set_busy_timeout(conn, term) end
+      end
     end
   end
 end
