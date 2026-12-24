@@ -5,6 +5,7 @@ use crate::busy_handler::{self, BusySlotFlags, BusySlotState};
 use crate::cancel::XqliteCancelToken;
 use crate::commit_hook::{self, CommitSubscriber};
 use crate::error::{Retry, XqliteError};
+use crate::explain_analyze::collect_scan_statistics;
 use crate::hook_util::{self, HookList};
 use crate::progress_dispatch::{self, ProgressDispatch};
 use crate::release;
@@ -399,7 +400,7 @@ pub(crate) fn handle_open_result(
     path: String,
     read_only: bool,
 ) -> Result<ResourceArc<XqliteConn>, XqliteError> {
-    match open_result {
+    match open_result.and_then(|conn| collect_scan_statistics(&conn, false).map(|()| conn)) {
         Ok(conn) => {
             release::KEEP_LOADED.get_or_init(|| ResourceArc::new(XqliteCancelToken::new()));
 

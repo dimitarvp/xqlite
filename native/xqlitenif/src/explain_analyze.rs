@@ -1,9 +1,12 @@
 use crate::atoms;
 use crate::error::XqliteError;
+use crate::progress_dispatch::ProgressDispatch;
 use rusqlite::Connection;
+use rusqlite::config::DbConfig;
 use rusqlite::ffi;
 use rustler::{Encoder, Env, Term, types::map::map_new};
 use std::ffi::CStr;
+use std::mem::DropGuard;
 use std::os::raw::c_int;
 use std::time::Instant;
 
@@ -50,9 +53,18 @@ pub struct QueryPlanRow {
     pub detail: String,
 }
 
+/// Switches the statistics `sqlite3_stmt_scanstatus_v2` reads. SQLite then expires every
+/// prepared statement: an idle one compiles again at its next start, and one mid-run
+/// ends with `SQLITE_ABORT_ROLLBACK` when it next opens a cursor.
+pub(crate) fn collect_scan_statistics(conn: &Connection, on: bool) -> rusqlite::Result<()> {
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_STMT_SCANSTATUS, on)
+        .map(|_now| ())
+}
+
 pub fn core_explain_analyze<'a>(
     env: Env<'a>,
     conn: &Connection,
+    dispatch: &ProgressDispatch,
     sql: &str,
     params_term: Term<'a>,
 ) -> Result<ExplainAnalyze, XqliteError> {
@@ -61,6 +73,13 @@ pub fn core_explain_analyze<'a>(
     // db_handle and stmt_ptr that belong to this connection, and the holder
     // finalizes the statement on every way out of this block.
     unsafe {
+        if dispatch.busy_statements(std::ptr::null_mut()) > 0 {
+            return Err(XqliteError::StatementMidRun);
+        }
+        collect_scan_statistics(conn, true)?;
+        let _switched_on = DropGuard::new(conn, |conn| {
+            let _ = collect_scan_statistics(conn, false);
+        });
         let db_handle = conn.handle();
         let stmt = crate::statement::prepare_one(db_handle, sql)?;
         let held = crate::statement::PreparedStmt::new(stmt);

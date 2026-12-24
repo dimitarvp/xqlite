@@ -1,8 +1,10 @@
 [env]
 # `sqlite3_stmt_scanstatus*` is gated on this compile-time flag — without it
-# the API returns SQLITE_MISUSE. Paid cost: a few counters tracked per
-# prepared statement. Benefit: per-scan row counts, loop counts, and
-# estimated rows, which drive `Xqlite.explain_analyze/3`.
+# the API returns SQLITE_MISUSE. Benefit: per-scan row counts, loop counts, and
+# estimated rows, which drive `Xqlite.explain_analyze/3`. In such a build SQLite
+# starts every connection with the collection on, and while it is on reads the CPU
+# clock around every instruction of every statement, two to four times slower on a
+# scan. So xqlite switches it off at every open, and on only inside that call.
 LIBSQLITE3_FLAGS = { value = "-DSQLITE_ENABLE_STMT_SCANSTATUS=1", force = true }
 
 # rustler wraps every NIF — argument decoding included — in `catch_unwind`, so

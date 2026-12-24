@@ -400,7 +400,12 @@ defmodule XqliteNIF do
   themselves are discarded — use `query/3` if you need them.
 
   The feature requires SQLite to be built with `SQLITE_ENABLE_STMT_SCANSTATUS`,
-  which `xqlite` enables in its bundled build.
+  which `xqlite` enables in its bundled build. SQLite collects the per-scan
+  stats only during this call, so no other statement pays for them. The call
+  makes it compile the connection's prepared statements again at their next
+  use: one that no longer fits a limit lowered since its prepare (`put_limit/3`)
+  fails then. While a statement or stream of the connection is mid-run, between
+  two of its rows, the call answers `{:error, :statement_mid_run}` and runs nothing.
 
   The statement runs for real, so a positional list whose length is not the
   statement's own parameter count is `{:invalid_parameter_count, %{expected:

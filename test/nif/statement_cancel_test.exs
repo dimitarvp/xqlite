@@ -17,7 +17,7 @@ defmodule Xqlite.NIF.StatementCancelTest do
   # multiply the flake surface this file was deflaked to remove.
   @slow_sql "WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<1000000000) SELECT count(*) FROM n"
   @tables "CREATE TABLE swept (id INTEGER PRIMARY KEY, v TEXT); CREATE TABLE marks (id);"
-  @seed "DELETE FROM swept; DELETE FROM marks; INSERT INTO swept VALUES (1, ''), (2, ''), (3, '');"
+  @seed "DELETE FROM swept; DELETE FROM marks; INSERT INTO swept VALUES (1, ''), (2, ''), (3, ''), (4, '');"
   @read_back "SELECT (SELECT count(*) FROM marks), v FROM swept"
 
   setup do
@@ -137,5 +137,5 @@ defmodule Xqlite.NIF.StatementCancelTest do
   defp expected(:explicit, :cancelled, _stepped, _prior), do: {true, rows(0, 0)}
   defp expected(:explicit, _finished, _stepped, prior), do: {false, rows(1, prior + 1)}
 
-  defp rows(marks, runs), do: List.duplicate([marks, String.duplicate("!", runs)], 3)
+  defp rows(marks, runs), do: List.duplicate([marks, String.duplicate("!", runs)], 4)
 end

@@ -1716,6 +1716,13 @@ defmodule Xqlite do
   and a wall-clock measurement around the execution. See
   `Xqlite.ExplainAnalyze` for the field layout and how to interpret it.
 
+  SQLite collects the per-scan counters only during this call, so no other
+  statement pays for them. The call makes it compile the connection's prepared
+  statements again at their next use: one that no longer fits a limit lowered
+  since its prepare (`put_limit/3`) fails then. While a statement or stream of
+  the connection is mid-run, between two of its rows, the call answers
+  `{:error, :statement_mid_run}` and runs nothing.
+
   The SQL must hold exactly one statement, the same rule `prepare/2` and
   `query/3` apply: SQL holding no statement at all is
   `{:error, :no_statement}` rather than a report of zeroes, and a

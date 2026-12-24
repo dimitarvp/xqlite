@@ -71,6 +71,7 @@ fn open_file(path: &str, flags: OpenFlags) -> Result<Connection, XqliteError> {
         other => XqliteError::from(other),
     })?;
     conn.busy_timeout(Duration::ZERO)?;
+    crate::explain_analyze::collect_scan_statistics(&conn, false)?;
     if conn.path().is_none_or(str::is_empty) {
         return Err(XqliteError::CannotOpenDatabase {
             path: path.to_string(),
@@ -132,4 +133,21 @@ fn rejected_step(code: c_int) -> XqliteError {
         ffi::Error::new(code),
         message,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::config::DbConfig::SQLITE_DBCONFIG_STMT_SCANSTATUS;
+
+    #[test]
+    fn a_file_opened_for_a_copy_collects_no_statistics() {
+        let name = format!("xqlite_copy_statistics_{}.db", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let path = path.to_str().expect("a UTF-8 path");
+        let conn = super::open_file(path, super::OpenFlags::default()).expect("an open file");
+        let collecting = conn.db_config(SQLITE_DBCONFIG_STMT_SCANSTATUS);
+        drop(conn);
+        std::fs::remove_file(path).expect("a removed file");
+        assert_eq!(collecting, Ok(false));
+    }
 }

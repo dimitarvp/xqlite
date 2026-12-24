@@ -261,7 +261,8 @@ fn explain_analyze<'a>(
     params_term: Term<'a>,
 ) -> Result<ExplainAnalyze, XqliteError> {
     connection::with_conn(&handle, |conn| {
-        explain_analyze::core_explain_analyze(env, conn, &sql, params_term)
+        let dispatch = &handle.progress_dispatch;
+        explain_analyze::core_explain_analyze(env, conn, dispatch, &sql, params_term)
     })
 }
 
@@ -1779,6 +1780,7 @@ fn judge_image(bytes: &[u8], read_only: bool) -> Result<(), XqliteError> {
         });
     }
     let mut scratch = Connection::open_in_memory()?;
+    explain_analyze::collect_scan_statistics(&scratch, false)?;
     scratch
         .deserialize("main", rollback_image(bytes)?, true)
         .and_then(|()| scratch.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(())))
