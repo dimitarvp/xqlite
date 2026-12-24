@@ -296,6 +296,18 @@ fn replace_denied(
         .denied_actions
         .lock()
         .map_err(|e| XqliteError::LockError(e.to_string()))?;
+    if stored.is_none() && denied.is_none() {
+        return Ok(());
+    }
+    // SAFETY: the Mutex is held. An install would let a statement a ROLLBACK ended run on.
+    if unsafe {
+        handle
+            .progress_dispatch
+            .busy_statements(std::ptr::null_mut())
+    } > 0
+    {
+        return Err(XqliteError::StatementMidRun);
+    }
     install(conn, handle, denied.clone().unwrap_or_default())?;
     *stored = denied;
     Ok(())

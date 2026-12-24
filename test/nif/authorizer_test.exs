@@ -193,6 +193,72 @@ defmodule Xqlite.NIF.AuthorizerTest do
                NIF.execute(conn, "INSERT INTO t(id, name) VALUES (2, 'b')", [])
     end
 
+    test "a stream over a table a ROLLBACK took away ends with its own error, whatever the calls beside it",
+         %{conn: conn} do
+      numbers = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20)"
+
+      joined =
+        "WITH RECURSIVE r(n, v) AS (SELECT 1, '' UNION ALL SELECT r.n + 1, gone.v " <>
+          "FROM r JOIN gone ON gone.id = r.n WHERE r.n < 20) SELECT n, v FROM r"
+
+      :ok =
+        NIF.execute_batch(conn, """
+        BEGIN;
+        CREATE TABLE gone(id INTEGER PRIMARY KEY, v);
+        INSERT INTO gone #{numbers} SELECT i, 'gone' FROM n;
+        """)
+
+      {:ok, stream} = NIF.stream_open(conn, joined, [])
+      assert {:ok, %{rows: [[1, ""], [2, "gone"]]}} = NIF.stream_fetch(stream, 2)
+
+      :ok =
+        NIF.execute_batch(conn, """
+        ROLLBACK;
+        CREATE TABLE other(id INTEGER PRIMARY KEY, v);
+        INSERT INTO other #{numbers} SELECT i, 'other table' FROM n;
+        """)
+
+      assert {:error, :statement_mid_run} = Xqlite.set_authorizer(conn, [])
+      assert :ok = Xqlite.remove_authorizer(conn)
+      assert {:error, {:sqlite_failure, 4, 516, _message}} = NIF.stream_fetch(stream, 1)
+      assert :ok = NIF.stream_close(stream)
+    end
+
+    test "beside a statement mid-run the deny-list stays, beside an open blob it changes",
+         %{conn: conn} do
+      sql = "VALUES (1), (2), (3)"
+
+      runs = [
+        {fn -> NIF.stmt_prepare(conn, sql) end, &NIF.stmt_multi_step/2, &NIF.stmt_finalize/1,
+         1},
+        {fn -> NIF.stream_open(conn, sql, []) end, &NIF.stream_fetch/2, &NIF.stream_close/1, 2}
+      ]
+
+      {:ok, blob} = NIF.blob_open(conn, "main", "t", "name", 1, true)
+
+      for {open, fetch, release, taken} <- runs, denied <- [[], [:insert]] do
+        assert :ok = Xqlite.set_authorizer(conn, [:delete])
+        {:ok, handle} = open.()
+        {:ok, %{rows: first}} = fetch.(handle, taken)
+
+        assert {:error, :statement_mid_run} = Xqlite.set_authorizer(conn, denied)
+        assert {:error, :statement_mid_run} = Xqlite.remove_authorizer(conn)
+
+        assert {:error, {:authorization_denied, 23, _message}} =
+                 NIF.execute(conn, "DELETE FROM t", [])
+
+        assert {:ok, 1} = NIF.execute(conn, "INSERT INTO t(name) VALUES ('b')", [])
+
+        assert {:ok, %{rows: rest}} = fetch.(handle, 9)
+        assert first ++ rest == [[1], [2], [3]]
+        assert :ok = Xqlite.set_authorizer(conn, denied)
+        assert :ok = release.(handle)
+      end
+
+      assert {:ok, "a"} = NIF.blob_read(blob, 0, 1)
+      assert :ok = NIF.blob_close(blob)
+    end
+
     test "unrecognized atom is a structured error and installs nothing", %{conn: conn} do
       assert {:error, {:invalid_authorizer_action, :bogus}} =
                Xqlite.set_authorizer(conn, [:delete, :bogus])

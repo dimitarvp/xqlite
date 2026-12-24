@@ -1453,7 +1453,8 @@ defmodule XqliteNIF do
   The list is validated in full before anything is installed: an
   unrecognized atom returns `{:error, {:invalid_authorizer_action, atom}}`
   and installs nothing. Single slot per connection — a second call replaces
-  the previous list.
+  the previous list. While a statement or stream of this connection is between two of
+  its rows, the call answers `{:error, :statement_mid_run}` and the previous list stays.
 
   xqlite shares that slot: while a busy policy or a busy observer is
   installed the connection carries one authorizer holding your list plus
@@ -1469,6 +1470,8 @@ defmodule XqliteNIF do
   Removes any authorizer from the connection (raw NIF).
 
   Safe to call when none is installed (no-op). After removal no action kind is denied.
+  An installed list stays, and the call answers `{:error, :statement_mid_run}`, while a statement
+  or stream of this connection is between two of its rows.
 
   Returns `:ok`.
   """

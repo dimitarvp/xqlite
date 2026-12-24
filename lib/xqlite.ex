@@ -2946,6 +2946,8 @@ defmodule Xqlite do
 
   Single slot per connection: a second call replaces the previous list, and
   `remove_authorizer/1` clears it. Both are idempotent.
+  While a statement or stream of this connection is between two of its rows, the call answers
+  `{:error, :statement_mid_run}` and the previous list stays in force.
 
   xqlite shares that slot: every connection carries one authorizer with your list and two rules
   of xqlite's own. A `busy_timeout` write your list allows sets the kept timeout, and xqlite's own
@@ -3016,6 +3018,8 @@ defmodule Xqlite do
   Removes any authorizer installed on the connection.
 
   Safe to call when none is installed (no-op). After removal no action kind is denied.
+  An installed list stays, and the call answers `{:error, :statement_mid_run}`, while a statement
+  or stream of this connection is between two of its rows.
 
   No telemetry is emitted.
   """
