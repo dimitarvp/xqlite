@@ -231,11 +231,26 @@ pub(crate) fn strict_rebuild(
             statement::execute_batch(db, begin, &[], |_| Ok(()))?;
             require_unchanged(conn, schema, table, schema_version, stored)?;
             statements.iter().try_for_each(run)?;
+            require_strict(conn, schema, table)?;
             statement::execute_batch(db, "COMMIT", &[], |_| Ok(()))?;
             DropGuard::dismiss(undo);
             Ok(())
         };
         rebuild().and(statement::execute_batch(db, &restore, &[], |_| Ok(())))
+    }
+}
+
+/// Read back, because a stored text can end in a comment that swallows the word STRICT.
+fn require_strict(conn: &Connection, schema: &str, table: &str) -> Result<(), XqliteError> {
+    let objects = crate::schema::list_objects(conn, Some(schema))?;
+    match objects
+        .iter()
+        .any(|object| object.name == table && object.strict)
+    {
+        true => Ok(()),
+        false => Err(XqliteError::StrictNotApplied {
+            table: table.to_owned(),
+        }),
     }
 }
 

@@ -258,6 +258,7 @@ pub(crate) mod atoms {
         stmt_counters,
         stmt_used,
         stored_generated,
+        strict_not_applied,
         table,
         table_changed,
         table_exists,

@@ -421,6 +421,7 @@ defmodule Xqlite do
           | {:schema_parsing_error, String.t(), {:unexpected_value, String.t()}}
           | {:sql_input_error, sql_input_error()}
           | {:sqlite_failure, integer(), integer(), String.t() | nil}
+          | {:strict_not_applied, %{table: String.t()}}
           | {:strict_violations, [map()]}
           | {:table_changed, %{table: String.t()}}
           | {:table_exists, String.t()}
@@ -994,6 +995,11 @@ defmodule Xqlite do
   renamed the table, or changed anything else in that database's schema, it
   returns `{:error, {:table_changed, %{table: name}}}` with nothing changed;
   run the call again.
+
+  When the rebuilt table is not STRICT, as with a stored `CREATE TABLE` text,
+  edited by hand, that has a comment or a semicolon behind its last closing
+  parenthesis, the rebuild is rolled back and the call returns
+  `{:error, {:strict_not_applied, %{table: name}}}`.
 
   ## Examples
 

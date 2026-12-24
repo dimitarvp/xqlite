@@ -1,11 +1,13 @@
 defmodule Xqlite.NIF.StrictModeTest do
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   import Xqlite.TestUtil, only: [connection_openers: 0, find_opener_mfa!: 1]
 
   alias XqliteNIF, as: NIF
 
   @t_sql "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)"
+  @t_seed @t_sql <> "; CREATE INDEX t_v ON t(v); INSERT INTO t VALUES (1, 'a'), (5, 'b')"
   @aux_t "ATTACH ':memory:' AS aux; CREATE TABLE aux.t (id INTEGER PRIMARY KEY, v TEXT)"
   @changed {:table_changed, %{table: "t"}}
 
@@ -30,7 +32,6 @@ defmodule Xqlite.NIF.StrictModeTest do
     {"BEGIN; INSERT INTO aux.t VALUES (2, 'b')", :transaction_in_progress}
   ]
 
-  # --- Shared test code (generated via `for` loop) ---
   for {type_tag, prefix, _opener_mfa_ignored_here} <- connection_openers() do
     describe "using #{prefix} with STRICT mode enabled" do
       @describetag type_tag
@@ -42,7 +43,6 @@ defmodule Xqlite.NIF.StrictModeTest do
         {:ok, conn: conn}
       end
 
-      # --- Schema Introspection for STRICT Tables ---
       test "schema_list_objects reports strict: true for STRICT tables and false for normal tables",
            %{conn: conn} do
         assert {:ok, 0} =
@@ -69,7 +69,6 @@ defmodule Xqlite.NIF.StrictModeTest do
         assert strict_table_info.strict == true
       end
 
-      # --- Data Type Constraint Violations in STRICT Tables: INTEGER column ---
       test "INTEGER column: allows valid INTEGER insert", %{conn: conn} do
         assert {:ok, 0} =
                  NIF.execute(
@@ -130,7 +129,6 @@ defmodule Xqlite.NIF.StrictModeTest do
                  ])
       end
 
-      # --- Data Type Constraint Violations in STRICT Tables: TEXT column ---
       test "TEXT column: allows valid TEXT insert", %{conn: conn} do
         assert {:ok, 0} =
                  NIF.execute(conn, "CREATE TABLE strict_text_col_test1 (val TEXT) STRICT;", [])
@@ -178,18 +176,15 @@ defmodule Xqlite.NIF.StrictModeTest do
         assert {:ok, 0} =
                  NIF.execute(conn, "CREATE TABLE strict_text_col_test4 (val TEXT) STRICT;", [])
 
-        # Expect success
         assert {:ok, 1} =
                  NIF.execute(conn, "INSERT INTO strict_text_col_test4 (val) VALUES (?1);", [
                    <<1, 2, 3>>
                  ])
 
-        # Expect to read back a BLOB
         assert {:ok, %{rows: [[<<1, 2, 3>>]]}} =
                  NIF.query(conn, "SELECT val FROM strict_text_col_test4 WHERE rowid = 1;", [])
       end
 
-      # --- Data Type Constraint Violations in STRICT Tables: REAL column ---
       test "REAL column: allows valid REAL insert", %{conn: conn} do
         assert {:ok, 0} =
                  NIF.execute(conn, "CREATE TABLE strict_real_col_test1 (val REAL) STRICT;", [])
@@ -238,22 +233,10 @@ defmodule Xqlite.NIF.StrictModeTest do
                  ])
       end
 
-      # --- Data Type Constraint Violations in STRICT Tables: BLOB column ---
       test "BLOB column: allows valid BLOB insert", %{conn: conn} do
         assert {:ok, 0} =
                  NIF.execute(conn, "CREATE TABLE strict_blob_col_test1 (val BLOB) STRICT;", [])
 
-        # This is the tricky one. If SQLite STRICT BLOB rejects a Value::Blob from rusqlite
-        # if it *could* have been text, this might fail.
-        # The error message "cannot store TEXT value in BLOB column" was key.
-        # This implies that <<1,2,3>> might be getting converted to Value::Text if it's valid UTF-8
-        # by our elixir_term_to_rusqlite_value, which it is not for <<1,2,3>>.
-        # If the NIF sends it as Value::Blob, this should pass. If it fails, it means
-        # STRICT BLOB has very specific requirements on the bound type from rusqlite.
-        # Given the prior failure, let's expect an error if the NIF doesn't perfectly align.
-        # However, a pure Elixir binary <<1,2,3>> should become Value::Blob in our NIF.
-        # The previous error "cannot store TEXT value in BLOB" is odd for a <<1,2,3>> param.
-        # Let's try asserting success first as per SQLite docs for BLOB in STRICT.
         assert {:ok, 1} =
                  NIF.execute(conn, "INSERT INTO strict_blob_col_test1 (val) VALUES (?1);", [
                    # Invalid UTF-8 to ensure it's treated as BLOB
@@ -300,9 +283,7 @@ defmodule Xqlite.NIF.StrictModeTest do
                  ])
       end
 
-      # Test for STRICT table definition rules
       test "creating STRICT table with invalid column type fails", %{conn: conn} do
-        # Use a type that's not recognizable by SQLite here
         sql = "CREATE TABLE strict_invalid_type (col VARCHAR) STRICT;"
 
         assert {:error, reason} = NIF.execute(conn, sql, [])
@@ -312,7 +293,6 @@ defmodule Xqlite.NIF.StrictModeTest do
         assert String.contains?(error_message, "VARCHAR")
       end
 
-      # --- Data Type Constraint Violations in STRICT Tables: ANY column ---
       test "ANY column: stores INTEGER with INTEGER affinity", %{conn: conn} do
         assert {:ok, 0} =
                  NIF.execute(conn, "CREATE TABLE strict_any_col_test1 (val ANY) STRICT;", [])
@@ -320,7 +300,6 @@ defmodule Xqlite.NIF.StrictModeTest do
         assert {:ok, 1} =
                  NIF.execute(conn, "INSERT INTO strict_any_col_test1 (val) VALUES (?1);", [123])
 
-        # Query back and check the type using typeof() SQLite function
         assert {:ok, %{rows: [["integer"]]}} =
                  NIF.query(
                    conn,
@@ -418,7 +397,6 @@ defmodule Xqlite.NIF.StrictModeTest do
                  NIF.query(conn, "SELECT val FROM strict_any_col_test5 WHERE val IS NULL;", [])
       end
 
-      # --- WITHOUT ROWID, STRICT Table Tests ---
       test "WITHOUT ROWID, STRICT table with INTEGER PK: allows valid INTEGER PK, rejects TEXT PK",
            %{
              conn: conn
@@ -426,17 +404,14 @@ defmodule Xqlite.NIF.StrictModeTest do
         ddl = "CREATE TABLE wr_strict_int_pk (id INTEGER PRIMARY KEY) WITHOUT ROWID, STRICT;"
         assert {:ok, 0} = NIF.execute(conn, ddl, [])
 
-        # Valid INTEGER PK
         assert {:ok, 1} =
                  NIF.execute(conn, "INSERT INTO wr_strict_int_pk (id) VALUES (?1);", [100])
 
-        # Invalid TEXT PK for INTEGER column
         assert {:error, {:constraint_violation, :constraint_datatype, _msg}} =
                  NIF.execute(conn, "INSERT INTO wr_strict_int_pk (id) VALUES (?1);", [
                    "not_an_int"
                  ])
 
-        # Verify data
         assert {:ok, %{rows: [[100]]}} =
                  NIF.query(conn, "SELECT id FROM wr_strict_int_pk WHERE id = 100;", [])
       end
@@ -446,17 +421,14 @@ defmodule Xqlite.NIF.StrictModeTest do
         ddl = "CREATE TABLE wr_strict_text_pk (name TEXT PRIMARY KEY) WITHOUT ROWID, STRICT;"
         assert {:ok, 0} = NIF.execute(conn, ddl, [])
 
-        # Valid TEXT PK
         assert {:ok, 1} =
                  NIF.execute(conn, "INSERT INTO wr_strict_text_pk (name) VALUES (?1);", [
                    "alpha"
                  ])
 
-        # INTEGER PK coerced to TEXT in a STRICT TEXT column
         assert {:ok, 1} =
                  NIF.execute(conn, "INSERT INTO wr_strict_text_pk (name) VALUES (?1);", [12345])
 
-        # Verify data and sort order (numerals often sort before alpha)
         assert {:ok, %{rows: [["12345"], ["alpha"]]}} =
                  NIF.query(conn, "SELECT name FROM wr_strict_text_pk ORDER BY name;", [])
       end
@@ -477,13 +449,11 @@ defmodule Xqlite.NIF.StrictModeTest do
                    blob_pk
                  ])
 
-        # Invalid TEXT PK for BLOB column (STRICT BLOB doesn't coerce text)
         assert {:error, {:constraint_violation, :constraint_datatype, _msg}} =
                  NIF.execute(conn, "INSERT INTO wr_strict_blob_pk (key) VALUES (?1);", [
                    "not_a_blob"
                  ])
 
-        # Verify data
         assert {:ok, %{rows: [[^blob_pk]]}} =
                  NIF.query(conn, "SELECT key FROM wr_strict_blob_pk WHERE key = ?1;", [blob_pk])
       end
@@ -501,7 +471,6 @@ defmodule Xqlite.NIF.StrictModeTest do
 
         assert {:ok, 0} = NIF.execute(conn, ddl, [])
 
-        # Valid compound PK
         assert {:ok, 1} =
                  NIF.execute(
                    conn,
@@ -512,32 +481,26 @@ defmodule Xqlite.NIF.StrictModeTest do
                    ]
                  )
 
-        # Invalid type for part1 (INTEGER)
         assert {:error, {:constraint_violation, :constraint_datatype, _msg}} =
                  NIF.execute(
                    conn,
                    "INSERT INTO wr_strict_compound_pk (part1, part2) VALUES (?1, ?2);",
                    [
-                     # <- error here: part1 expects INTEGER
                      "not_int",
                      "two"
                    ]
                  )
 
-        # For part2 TEXT, a BLOB (like <<1>>, which is invalid UTF-8 for a string)
-        # will be accepted by a STRICT TEXT column and stored as those bytes.
         assert {:ok, 1} =
                  NIF.execute(
                    conn,
                    "INSERT INTO wr_strict_compound_pk (part1, part2) VALUES (?1, ?2);",
                    [
                      3,
-                     # This will be stored as a blob in the TEXT column part2
                      <<1>>
                    ]
                  )
 
-        # Verify data
         assert {:ok, %{rows: [[1, "one"]]}} =
                  NIF.query(
                    conn,
@@ -545,7 +508,6 @@ defmodule Xqlite.NIF.StrictModeTest do
                    []
                  )
 
-        # Verify the BLOB was stored for part2
         assert {:ok, %{rows: [[3, <<1>>]]}} =
                  NIF.query(
                    conn,
@@ -554,7 +516,6 @@ defmodule Xqlite.NIF.StrictModeTest do
                  )
       end
 
-      # --- Generated Columns in STRICT Table Tests ---
       test "STORED generated column with INTEGER type: enforces type and computes correctly",
            %{
              conn: conn
@@ -762,12 +723,37 @@ defmodule Xqlite.NIF.StrictModeTest do
           assert {:error, ^reason} = NIF.strict_rebuild(conn, [], "aux", "t", 0, list)
         end
       end
+
+      test "a STRICT that lands in a line comment is answered and changes nothing",
+           %{conn: conn} do
+        assert :ok = NIF.execute_batch(conn, @t_seed)
+        before = store_tail(conn, " -- (c)")
+
+        assert Xqlite.enable_strict_table(conn, "T") ==
+                 {:error, {:strict_not_applied, %{table: "t"}}}
+
+        assert table_state(conn) == before
+      end
+
+      property "whatever follows the last parenthesis, :ok means STRICT and an error no change",
+               %{conn: conn} do
+        assert :ok = NIF.execute_batch(conn, @t_seed)
+
+        check all(tail <- tail(), max_runs: 2000) do
+          before = store_tail(conn, tail)
+
+          case Xqlite.enable_strict_table(conn, "t") do
+            :ok ->
+              assert [{:ok, %{rows: [[1]]}} | _rest] = table_state(conn)
+
+            {:error, reason} ->
+              assert reason == {:strict_not_applied, %{table: "t"}}
+              assert table_state(conn) == before
+          end
+        end
+      end
     end
-
-    # End of describe "using #{prefix}..."
   end
-
-  # End of for loop
 
   defp aux_version(conn) do
     assert {:ok, %{rows: [[version]]}} = NIF.query(conn, "PRAGMA aux.schema_version", [])
@@ -778,5 +764,35 @@ defmodule Xqlite.NIF.StrictModeTest do
     master = "SELECT * FROM aux.sqlite_master UNION ALL SELECT * FROM temp.sqlite_master"
     flags = "SELECT * FROM pragma_foreign_keys, pragma_legacy_alter_table"
     {NIF.query(conn, master, []), NIF.query(conn, flags, []), NIF.autocommit(conn)}
+  end
+
+  # A semicolon only ends a tail: SQLite calls a stored text malformed that goes on behind one.
+  defp tail do
+    body = member_of(["", "c", "(c)", "STRICT", ") STRICT", ";", "'"])
+    line = map(body, &("--" <> &1))
+    blank = member_of([" ", "\n", "\t", "\r\n", "\f"])
+    piece = one_of([blank, map(body, &"/*#{&1}*/"), map(line, &(&1 <> "\n"))])
+
+    gen all(
+          pieces <- list_of(piece, max_length: 4),
+          ending <- one_of([member_of(["", ";"]), line])
+        ) do
+      Enum.join(pieces) <> ending
+    end
+  end
+
+  defp store_tail(conn, tail) do
+    update = "UPDATE sqlite_schema SET sql = ? WHERE name = 't'"
+    assert :ok = NIF.execute_batch(conn, "PRAGMA writable_schema = ON")
+    assert {:ok, 1} = NIF.execute(conn, update, [@t_sql <> tail])
+    assert :ok = NIF.execute_batch(conn, "PRAGMA writable_schema = RESET")
+    table_state(conn)
+  end
+
+  defp table_state(conn) do
+    strict = "SELECT strict FROM pragma_table_list('t')"
+
+    for sql <- [strict, "SELECT * FROM sqlite_schema", "SELECT rowid, * FROM t"],
+        do: NIF.query(conn, sql, [])
   end
 end
