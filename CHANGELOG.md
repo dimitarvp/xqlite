@@ -27,6 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for a tag that is no atom. The new type `Xqlite.hook_message` lists the seven
   messages with the type of every key.
 
+- **A backup's progress messages say which backup sent them.** The message now has the
+  keys `:db_name` and `:tag` beside the three it had:
+  `{:xqlite_backup_progress, %{db_name: db_name, remaining: r, total: t, status: status, tag: tag}}`.
+  `db_name` is the name of the database the call copies, `"main"` by default. `tag` is
+  the atom you give in the new option `:tag` of `Xqlite.backup_with_progress/4`, or `nil`.
+  So one process can watch several backups. A match on the three old keys still works.
+  The new type `Xqlite.backup_progress_message` lists the keys.
+  `XqliteNIF.backup_with_progress/7` takes the tag, an atom or `nil`, as a new last
+  argument and replaces `XqliteNIF.backup_with_progress/6`.
+
 - **`Xqlite.put_busy_timeout/2` and `Xqlite.Pragma.put/3` and `put/4` take
   `:infinity` as the busy timeout**, as `Xqlite.open/2` does. It is not forever: it
   stores 2_147_483_647 ms, about 24.8 days, the most SQLite takes. Before, they
@@ -74,7 +84,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: `Xqlite.Pragma.query_to_pragma_result/1` is no longer public.** Match
   `{:ok, %{rows: rows}}` on the result of the query instead.
 
-- `XqliteNIF.backup_with_progress/6` names a bad cancel token before a bad
+- `XqliteNIF.backup_with_progress/7` names a bad cancel token before a bad
   `pages_per_step`, as `Xqlite.backup_with_progress/4` does.
 
 - **Breaking: every error reason is an atom or a pair `{tag, payload}`.** Thirteen
@@ -143,8 +153,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `register_rollback_hook/3`, `register_busy_observer/3` and `register_log_hook/2`
   replace the functions with one argument less, and `XqliteNIF.register_progress_hook/4`
   takes an atom or `nil` where it took a string or `nil`. The
-  `{:xqlite_backup_progress, map}` message is the same as before, and so are the
-  telemetry bridge's events, apart from the two measurements the next entry renames.
+  `{:xqlite_backup_progress, map}` message had this form already; it gains `:db_name` and
+  `:tag`, as its entry under Added says. The telemetry bridge's events are the same as
+  before, apart from the two measurements the next entry renames.
 
 - **Breaking: one fact has one name.** The name of a database inside a connection is
   `db_name` everywhere, the number of pages in the WAL is `wal_pages`, and the number of

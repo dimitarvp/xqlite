@@ -324,7 +324,7 @@ defmodule Xqlite.NIF.BackupTest do
       test "the files the library opens wait for no lock", %{conn: conn, backup_path: path} do
         {:ok, holder} = NIF.open(path)
         :ok = NIF.execute_batch(holder, "CREATE TABLE h (x); BEGIN EXCLUSIVE")
-        progress = &NIF.backup_with_progress(conn, "main", &1, self(), 1, [])
+        progress = &NIF.backup_with_progress(conn, "main", &1, self(), 1, [], nil)
         restore = &NIF.restore(conn, "main", &1)
 
         for call <- [&NIF.backup(conn, "main", &1), progress, restore] do
@@ -342,7 +342,7 @@ defmodule Xqlite.NIF.BackupTest do
                    NIF.backup(conn, "main", dest)
 
           assert {:error, {:cannot_open_database, %{path: ^dest, code: 14}}} =
-                   NIF.backup_with_progress(conn, "main", dest, self(), 1, [])
+                   NIF.backup_with_progress(conn, "main", dest, self(), 1, [], nil)
         end
 
         refute Enum.any?(@no_file_sources, &File.exists?/1)

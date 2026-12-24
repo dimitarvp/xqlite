@@ -2,7 +2,7 @@
 //!
 //! Four orthogonal concerns live here:
 //!
-//! * Term construction for messages sent back to Elixir (`make_atom`,
+//! * Term construction for messages sent back to Elixir (for bytes,
 //!   `make_binary`) and the one function that sends them
 //!   (`send_message_to_pid`) — used by every hook that forwards events as
 //!   `{:xqlite_*, %{...}}` tuples (`send_hook_message`).
@@ -43,8 +43,8 @@
 use crate::atoms;
 use crate::error::XqliteError;
 use rustler::sys::{
-    ErlNifEnv, ErlNifTerm, enif_alloc_env, enif_free_env, enif_make_atom_len,
-    enif_make_map_from_arrays, enif_make_new_binary, enif_make_tuple_from_array, enif_send,
+    ErlNifEnv, ErlNifTerm, enif_alloc_env, enif_free_env, enif_make_map_from_arrays,
+    enif_make_new_binary, enif_make_tuple_from_array, enif_send,
 };
 use rustler::types::{Atom, LocalPid};
 use std::ffi::CStr;
@@ -52,16 +52,6 @@ use std::io::Write;
 use std::mem::DropGuard;
 use std::os::raw::{c_char, c_int};
 use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
-
-/// # Safety
-///
-/// `env` must be a live environment (a message env the caller owns for the
-/// duration of the call); the returned term belongs to it.
-#[inline]
-pub(crate) unsafe fn make_atom(env: *mut ErlNifEnv, name: &[u8]) -> ErlNifTerm {
-    // SAFETY: env is a valid msg_env; name is a valid byte slice.
-    unsafe { enif_make_atom_len(env, name.as_ptr().cast(), name.len()) }
-}
 
 /// # Safety
 ///
@@ -85,7 +75,7 @@ pub(crate) unsafe fn make_binary(env: *mut ErlNifEnv, data: &[u8]) -> ErlNifTerm
 ///
 /// `build` answers a term of the environment it is handed, and the caller runs
 /// where a NULL `caller_env` is allowed ("Sending from a callback" above).
-pub(crate) unsafe fn send_message_to_pid<F>(pid: &LocalPid, build: F)
+unsafe fn send_message_to_pid<F>(pid: &LocalPid, build: F)
 where
     F: FnOnce(*mut ErlNifEnv) -> Option<ErlNifTerm>,
 {
@@ -99,7 +89,7 @@ where
     }
 }
 
-/// `tag` is the atom the registration gave, `nil` for none. An atom term holds
+/// `tag` is the atom the Elixir caller gave, `nil` for none. An atom term holds
 /// in every environment; made again from its bytes it would be read as Latin-1.
 #[derive(Clone)]
 pub(crate) struct HookSubscriber {

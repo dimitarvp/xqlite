@@ -354,7 +354,7 @@ defmodule Xqlite.ImproperListLawTest do
 
   defp call(:nif_backup_with_progress_tokens, conn, list) do
     dest = Path.join(System.tmp_dir!(), "xqlite_improper_list_backup_never_written.db")
-    NIF.backup_with_progress(conn, "main", dest, self(), 1, list)
+    NIF.backup_with_progress(conn, "main", dest, self(), 1, list, nil)
   end
 
   defp call(:query_type_extensions, conn, list),

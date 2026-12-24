@@ -637,7 +637,7 @@ defmodule Xqlite.SchemaIntrospectionTest do
       NIF.deserialize(conn, name, <<>>, false),
       NIF.backup(conn, name, path),
       NIF.restore(conn, name, path),
-      NIF.backup_with_progress(conn, name, path, self(), 1, []),
+      NIF.backup_with_progress(conn, name, path, self(), 1, [], nil),
       NIF.blob_open(conn, name, "users", "config", 1, true)
     ]
   end

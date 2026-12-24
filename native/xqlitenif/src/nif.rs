@@ -1944,15 +1944,16 @@ fn restore<'a>(
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
-fn backup_with_progress<'a>(
-    env: Env<'a>,
+fn backup_with_progress(
     handle: ResourceArc<XqliteConn>,
     db_name: TextArg,
     dest_path: TextArg,
     pid: rustler::types::LocalPid,
     pages_per_step: i32,
-    cancel_tokens_term: Term<'a>,
-) -> Term<'a> {
+    cancel_tokens_term: Term<'_>,
+    tag: Atom,
+) -> Term<'_> {
+    let env = cancel_tokens_term.get_env();
     let cancel_flags = match crate::cancel::decode_tokens(cancel_tokens_term) {
         Ok(flags) => flags,
         Err(e) => return (error(), e).encode(env),
@@ -1970,12 +1971,13 @@ fn backup_with_progress<'a>(
             .encode(env);
     }
 
+    let subscriber = HookSubscriber { pid, tag };
     let result = connection::with_conn(&handle, |conn| {
         crate::schema::require_db_name(conn, &db_name)?;
-        let send = |counts, status: &[u8]| {
+        let send = |counts, status| {
             // SAFETY: a NULL caller_env inside this DirtyIo NIF, the case "Sending from a
             // callback" in hook_util's module doc covers; all data is copied into msg_env.
-            unsafe { send_backup_progress(&pid, counts, status) }
+            unsafe { send_backup_progress(&subscriber, &db_name, counts, status) }
         };
         crate::backup::backup_to(
             conn,
@@ -1996,46 +1998,28 @@ fn backup_with_progress<'a>(
 ///
 /// Sends with a NULL `caller_env`, which `hook_util`'s module doc covers.
 unsafe fn send_backup_progress(
-    pid: &rustler::types::LocalPid,
+    subscriber: &HookSubscriber,
+    db_name: &str,
     counts: Option<(std::ffi::c_int, std::ffi::c_int)>,
-    status: &[u8],
+    status: Atom,
 ) {
-    use crate::hook_util::{make_atom, send_message_to_pid};
-    use rustler::sys::{
-        ErlNifTerm, enif_make_int64, enif_make_map_from_arrays, enif_make_tuple_from_array,
-    };
+    use crate::hook_util::{make_binary, send_hook_message};
+    use rustler::{sys::enif_make_int64, types::atom::nil};
 
+    let (remaining, total) = counts.unzip();
     // SAFETY: All enif_* calls operate on a freshly allocated msg_env.
     unsafe {
-        send_message_to_pid(pid, |msg_env| {
-            let keys = [
-                make_atom(msg_env, b"remaining"),
-                make_atom(msg_env, b"total"),
-                make_atom(msg_env, b"status"),
-            ];
+        send_hook_message(subscriber, atoms::xqlite_backup_progress(), |msg_env| {
             let count = |value: Option<std::ffi::c_int>| match value {
                 Some(value) => enif_make_int64(msg_env, i64::from(value)),
-                None => make_atom(msg_env, b"nil"),
+                None => nil().as_c_arg(),
             };
-            let values = [
-                count(counts.map(|(remaining, _)| remaining)),
-                count(counts.map(|(_, total)| total)),
-                make_atom(msg_env, status),
-            ];
-            let mut map = ErlNifTerm::default();
-            // Only duplicate keys make the map fail, and these three are distinct.
-            let made = enif_make_map_from_arrays(
-                msg_env,
-                keys.as_ptr(),
-                values.as_ptr(),
-                keys.len(),
-                &mut map,
-            );
-
-            (made != 0).then(|| {
-                let elements = [make_atom(msg_env, b"xqlite_backup_progress"), map];
-                enif_make_tuple_from_array(msg_env, elements.as_ptr(), 2)
-            })
+            [
+                (atoms::db_name(), make_binary(msg_env, db_name.as_bytes())),
+                (atoms::remaining(), count(remaining)),
+                (atoms::total(), count(total)),
+                (atoms::status(), status.as_c_arg()),
+            ]
         });
     }
 }

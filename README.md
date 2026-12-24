@@ -214,11 +214,12 @@ A call that meets a lock waits in the process that made it, sleeping between att
 :ok =
   Xqlite.backup_with_progress(conn, "/path/to/backup.db", self(),
     pages_per_step: 10,
-    cancel_tokens: token
+    cancel_tokens: token,
+    tag: :nightly
   )
 ```
 
-After each step, the given process receives `{:xqlite_backup_progress, %{remaining: r, total: t, status: :copied | :busy}}`. The call returns when the copy ends, so another process stops it between two steps with `Xqlite.cancel_operation(token)`. `Xqlite.backup/3` copies in a single step, and `Xqlite.restore/3` copies a backup file over a database of an open connection.
+After each step, the given process receives `{:xqlite_backup_progress, %{db_name: "main", remaining: r, total: t, status: status, tag: :nightly}}`, where `status` is `:copied` or `:busy`. By `:db_name` and `:tag`, one process tells the messages of several backups apart. The call returns when the copy ends, so another process stops it between two steps with `Xqlite.cancel_operation(token)`. `Xqlite.backup/3` copies in a single step, and `Xqlite.restore/3` copies a backup file over a database of an open connection.
 
 ### Prepared statements
 

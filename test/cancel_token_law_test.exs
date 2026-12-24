@@ -355,12 +355,12 @@ defmodule Xqlite.CancelTokenLawTest do
     do: NIF.stream_fetch_cancellable(stream, 1, value)
 
   defp answer(:nif_backup, %{conn: conn, dest: dest}, value),
-    do: NIF.backup_with_progress(conn, "main", dest, self(), 1, value)
+    do: NIF.backup_with_progress(conn, "main", dest, self(), 1, value, nil)
 
   defp backup_answers(conn, dest, pages, tokens) do
     opts = [cancel_tokens: tokens, pages_per_step: pages]
 
-    {NIF.backup_with_progress(conn, "main", dest, self(), pages, tokens),
+    {NIF.backup_with_progress(conn, "main", dest, self(), pages, tokens, nil),
      Xqlite.backup_with_progress(conn, dest, self(), opts)}
   end
 

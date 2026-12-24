@@ -65,6 +65,20 @@ defmodule Xqlite.NIF.HookMessageLawTest do
       end
     end
 
+    property "the tag of a backup's messages is the atom the call gave, nil where it gave none",
+             %{conn: conn} do
+      :ok = NIF.execute_batch(conn, "CREATE TABLE t(v)")
+      path = tmp_db_path("backup_tag")
+
+      check all(given <- one_of([constant([]), map(tag(), &[tag: &1])]), max_runs: 2000) do
+        opts = [pages_per_step: 1] ++ given
+        assert :ok = Xqlite.backup_with_progress(conn, path, self(), opts)
+
+        named = for {_kind, map} <- received(), do: Map.take(map, [:db_name, :tag])
+        assert named == List.duplicate(%{db_name: "main", tag: given[:tag]}, 2)
+      end
+    end
+
     test "the anchor: a handle of 64 bits answers :ok, one past either end an error",
          %{conn: conn} do
       for {kind, _twin} <- @twins, {handle, past} <- [{0, -1}, {2 ** 64 - 1, 2 ** 64}] do
@@ -133,6 +147,29 @@ defmodule Xqlite.NIF.HookMessageLawTest do
 
     fire_every_hook(right, right_holder)
     assert tags(received()) == Enum.map(kinds, &{&1, :right})
+  end
+
+  test "one process tells the messages of two backups apart" do
+    {left, _holder} = open_two("backup_left")
+    {right, _holder} = open_two("backup_right")
+    :ok = NIF.execute_batch(right, "ATTACH ':memory:' AS side")
+    :ok = NIF.execute_batch(right, "CREATE TABLE side.a(v); CREATE TABLE side.b(v)")
+    left_args = [left, tmp_db_path("left_copy"), self(), [pages_per_step: 1, tag: :left]]
+    right_opts = [pages_per_step: 1, tag: :right, db_name: "side"]
+    right_args = [right, tmp_db_path("right_copy"), self(), right_opts]
+
+    copies =
+      for args <- [left_args, right_args], do: Task.async(Xqlite, :backup_with_progress, args)
+
+    assert Task.await_many(copies) == [:ok, :ok]
+
+    messages = for {:xqlite_backup_progress, map} <- received(), do: map
+
+    assert Enum.group_by(messages, &{&1.tag, &1.db_name}, & &1.remaining) ==
+             %{{:left, "main"} => [1, 0], {:right, "side"} => [2, 1, 0]}
+
+    keys = messages |> Enum.map(&Map.keys/1) |> Enum.uniq()
+    assert Enum.map(keys, &Enum.sort/1) == [[:db_name, :remaining, :status, :tag, :total]]
   end
 
   test "the telemetry bridge makes one event of every message" do

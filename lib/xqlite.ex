@@ -534,6 +534,22 @@ defmodule Xqlite do
           | {:xqlite_progress,
              %{ticks: non_neg_integer(), elapsed_ms: non_neg_integer(), tag: atom()}}
 
+  @typedoc """
+  A message that `backup_with_progress/4` sends after a step of its copy.
+
+  It is `{kind, map}`, as every `t:hook_message/0` is. `:db_name` is the database the call copies,
+  by the name the call gave (`"main"` by default), and `:tag` the atom the call gave, or `nil`.
+  """
+  @type backup_progress_message ::
+          {:xqlite_backup_progress,
+           %{
+             db_name: String.t(),
+             remaining: non_neg_integer() | nil,
+             total: non_neg_integer() | nil,
+             status: :copied | :busy,
+             tag: atom()
+           }}
+
   @doc """
   Opens a database connection with opinionated defaults and validated options.
 
@@ -3157,7 +3173,7 @@ defmodule Xqlite do
   def register_progress_hook(conn, pid, opts \\ []) when is_pid(pid) do
     with :ok <- judge_options(opts, [:every_n, :tag]),
          {:ok, every_n} <- bounded_option(opts, :every_n, 1000, 1..4_294_967_295),
-         {:ok, tag} <- hook_tag(Keyword.get(opts, :tag)) do
+         {:ok, tag} <- tag_option(Keyword.get(opts, :tag)) do
       XqliteNIF.register_progress_hook(conn, pid, every_n, tag)
     end
   end
@@ -3169,12 +3185,12 @@ defmodule Xqlite do
     end
   end
 
-  defp hook_tag(tag) when is_atom(tag), do: {:ok, tag}
-  defp hook_tag(value), do: invalid_option(:tag, value, :invalid_value)
+  defp tag_option(tag) when is_atom(tag), do: {:ok, tag}
+  defp tag_option(value), do: invalid_option(:tag, value, :invalid_value)
 
   defp register_tagged(opts, register) do
     with :ok <- judge_options(opts, [:tag]),
-         {:ok, tag} <- hook_tag(Keyword.get(opts, :tag)) do
+         {:ok, tag} <- tag_option(Keyword.get(opts, :tag)) do
       register.(tag)
     end
   end
@@ -3460,8 +3476,11 @@ defmodule Xqlite do
   Online backup to the file at `dest_path`, with progress messages and
   cancellation through the `:cancel_tokens` option, as in `query/4`.
 
-  Sends `{:xqlite_backup_progress, %{remaining: r, total: t, status: s}}` to
-  `pid` after each `pages_per_step`-page step: `status` is `:copied` when the
+  Sends a `t:backup_progress_message/0`,
+
+      {:xqlite_backup_progress, %{db_name: db_name, remaining: r, total: t, status: s, tag: tag}}
+
+  to `pid` after each `pages_per_step`-page step: `status` is `:copied` when the
   step copied pages and `:busy` when a lock blocked it, which ends the call
   with the error `backup/3` gives, after the wait `backup/3` describes. In a
   `:busy` message sent before any step copied pages,
@@ -3478,25 +3497,30 @@ defmodule Xqlite do
   once the tokens are judged, before any file is created — `0` would make
   SQLite copy no pages while reporting "more", forever.
 
+  The option `:tag` (atom, default `nil`) is the `:tag` of each message: a process that watches
+  several backups tells them apart by it. Any other term returns
+  `{:error, {:invalid_option, %{key: :tag, value: value, reason: :invalid_value}}}`.
+
   SQLite starts a stepped copy again from the first page whenever another connection
   commits to the source between two steps (`remaining` grows again in the messages), so
   under a steady writer it may never end; `pages_per_step: 2_147_483_647` copies every
   page in one step, as `backup/3` does, and sends one progress message. A step that
-  meets another connection's lock sends `%{status: :busy, remaining: nil, total: nil}`;
+  meets another connection's lock sends a `:busy` message whose `remaining` and `total` are `nil`;
   the call then waits in your process as the busy settings say and copies again from
   the first page, so `:busy` messages can precede the `:copied` ones.
   """
   @spec backup_with_progress(conn(), String.t(), pid(), keyword()) :: :ok | error()
   def backup_with_progress(conn, dest_path, pid, opts \\ []) do
-    with :ok <- judge_options(opts, [:cancel_tokens, :db_name, :pages_per_step]),
+    with :ok <- judge_options(opts, [:cancel_tokens, :db_name, :pages_per_step, :tag]),
          tokens = Keyword.get(opts, :cancel_tokens, []),
          :ok <- validate_cancel_tokens(tokens),
          {:ok, pages} <- pages_per_step(opts),
-         {:ok, db_name} <- option_value(opts, :db_name, "main", &is_binary/1) do
+         {:ok, db_name} <- option_value(opts, :db_name, "main", &is_binary/1),
+         {:ok, tag} <- tag_option(Keyword.get(opts, :tag)) do
       tokens = List.wrap(tokens)
 
       copy = fn ->
-        XqliteNIF.backup_with_progress(conn, db_name, dest_path, pid, pages, tokens)
+        XqliteNIF.backup_with_progress(conn, db_name, dest_path, pid, pages, tokens, tag)
       end
 
       retry_busy(conn, copy, cancel_tokens: tokens)

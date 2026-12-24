@@ -1904,6 +1904,7 @@ defmodule XqliteNIF do
   `unregister_log_hook/1`.
 
   Returns `{:ok, handle}` on success or `{:error, reason}` on failure.
+  See `Xqlite.register_log_hook/2`.
   """
   @spec register_log_hook(pid :: pid(), tag :: atom()) ::
           {:ok, non_neg_integer()} | Xqlite.error()
@@ -1948,6 +1949,7 @@ defmodule XqliteNIF do
   the notification.
 
   Returns `{:ok, handle}` on success or `{:error, reason}` on failure.
+  See `Xqlite.register_update_hook/3`.
   """
   @spec register_update_hook(conn :: Xqlite.conn(), pid :: pid(), tag :: atom()) ::
           {:ok, non_neg_integer()} | Xqlite.error()
@@ -1993,6 +1995,7 @@ defmodule XqliteNIF do
   > always set this PRAGMA through it.
 
   Returns `{:ok, handle}` on success or `{:error, reason}` on failure.
+  See `Xqlite.register_wal_hook/3`.
   """
   @spec register_wal_hook(conn :: Xqlite.conn(), pid :: pid(), tag :: atom()) ::
           {:ok, non_neg_integer()} | Xqlite.error()
@@ -2016,6 +2019,7 @@ defmodule XqliteNIF do
 
   `tag` is the atom given here, or `nil`.
   Observation-only — the master callback never vetoes the commit.
+  See `Xqlite.register_commit_hook/3`.
   """
   @spec register_commit_hook(conn :: Xqlite.conn(), pid :: pid(), tag :: atom()) ::
           {:ok, non_neg_integer()} | Xqlite.error()
@@ -2052,6 +2056,7 @@ defmodule XqliteNIF do
 
   Note: SQLite does not invoke this callback for `ROLLBACK TO
   SAVEPOINT` operations — only for outer-transaction rollbacks.
+  See `Xqlite.register_rollback_hook/3`.
   """
   @spec register_rollback_hook(conn :: Xqlite.conn(), pid :: pid(), tag :: atom()) ::
           {:ok, non_neg_integer()} | Xqlite.error()
@@ -2092,6 +2097,7 @@ defmodule XqliteNIF do
   latency beyond a handful of nanoseconds per tick.
 
   Returns `{:ok, handle}` on success or `{:error, reason}` on failure.
+  See `Xqlite.register_progress_hook/3`.
   """
   @spec register_progress_hook(
           conn :: Xqlite.conn(),
@@ -2231,8 +2237,11 @@ defmodule XqliteNIF do
   Backs up a database to a file with progress reporting and cancellation.
 
   Copies `pages_per_step` pages at a time, sending
-  `{:xqlite_backup_progress, %{remaining: r, total: t, status: s}}` to `pid`
-  after each step: `status` is `:copied`, or `:busy` when a lock blocked the
+
+      {:xqlite_backup_progress, %{db_name: db_name, remaining: r, total: t, status: s, tag: tag}}
+
+  to `pid` after each step, `db_name` and `tag` (an atom or `nil`) being the ones
+  given here: `status` is `:copied`, or `:busy` when a lock blocked the
   step, which then ends this raw call with the error `backup/3` answers for the
   same lock; `Xqlite.backup_with_progress/4` waits as the busy settings say and
   copies again, so its `:busy` messages precede its `:copied` ones. A `:busy` message before
@@ -2255,10 +2264,19 @@ defmodule XqliteNIF do
           dest_path :: String.t(),
           pid :: pid(),
           pages_per_step :: pos_integer(),
-          cancel_tokens :: [reference()]
+          cancel_tokens :: [reference()],
+          tag :: atom()
         ) :: :ok | Xqlite.error()
-  def backup_with_progress(_conn, _db_name, _dest_path, _pid, _pages_per_step, _cancel_tokens),
-    do: err()
+  def backup_with_progress(
+        _conn,
+        _db_name,
+        _dest_path,
+        _pid,
+        _pages_per_step,
+        _cancel_tokens,
+        _tag
+      ),
+      do: err()
 
   @doc """
   Creates a new change-tracking session on the connection.

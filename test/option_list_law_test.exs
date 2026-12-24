@@ -24,7 +24,7 @@ defmodule Xqlite.OptionListLawTest do
           multi_step: [:cancel_tokens],
           load_extension: [:entry_point],
           deserialize: [:read_only],
-          backup_with_progress: [:cancel_tokens, :db_name, :pages_per_step],
+          backup_with_progress: [:cancel_tokens, :db_name, :pages_per_step, :tag],
           open_in_memory:
             ~w(auto_vacuum busy_timeout cache_size foreign_keys journal_mode mmap_size
                synchronous temp_store wal_autocheckpoint)a,
@@ -48,7 +48,12 @@ defmodule Xqlite.OptionListLawTest do
               multi_step: [cancel_tokens: []],
               load_extension: [entry_point: "init"],
               deserialize: [read_only: true],
-              backup_with_progress: [db_name: "main", pages_per_step: 1, cancel_tokens: []],
+              backup_with_progress: [
+                db_name: "main",
+                pages_per_step: 1,
+                cancel_tokens: [],
+                tag: :t
+              ],
               open_in_memory: [foreign_keys: true, journal_mode: :memory],
               set_busy_policy: [max_retries: 0, sleep_ms: 0],
               register_busy_observer: [tag: :t],
@@ -76,6 +81,7 @@ defmodule Xqlite.OptionListLawTest do
     {:load_extension, :entry_point, 1},
     {:deserialize, :read_only, "yes"},
     {:backup_with_progress, :db_name, 1},
+    {:backup_with_progress, :tag, "x"},
     {:register_busy_observer, :tag, "x"},
     {:register_commit_hook, :tag, "x"},
     {:register_log_hook, :tag, "x"},

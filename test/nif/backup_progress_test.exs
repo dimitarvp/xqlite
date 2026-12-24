@@ -34,7 +34,7 @@ defmodule Xqlite.NIF.BackupProgressTest do
         end
 
         {:ok, token} = NIF.create_cancel_token()
-        assert :ok = NIF.backup_with_progress(conn, "main", path, self(), 5, [token])
+        assert :ok = NIF.backup_with_progress(conn, "main", path, self(), 5, [token], nil)
 
         assert_received {:xqlite_backup_progress, %{status: :copied, total: total} = progress}
         assert is_integer(progress.remaining) and total > 0
@@ -53,7 +53,7 @@ defmodule Xqlite.NIF.BackupProgressTest do
         end
 
         {:ok, token} = NIF.create_cancel_token()
-        :ok = NIF.backup_with_progress(conn, "main", path, self(), 5, [token])
+        :ok = NIF.backup_with_progress(conn, "main", path, self(), 5, [token], nil)
 
         messages = drain_progress_messages()
         assert length(messages) >= 1
@@ -76,7 +76,7 @@ defmodule Xqlite.NIF.BackupProgressTest do
         end
 
         {:ok, token} = NIF.create_cancel_token()
-        :ok = NIF.backup_with_progress(conn, "main", path, self(), 2, [token])
+        :ok = NIF.backup_with_progress(conn, "main", path, self(), 2, [token], nil)
 
         messages = drain_progress_messages()
         assert length(messages) >= 2
@@ -99,7 +99,7 @@ defmodule Xqlite.NIF.BackupProgressTest do
         end
 
         {:ok, token} = NIF.create_cancel_token()
-        :ok = NIF.backup_with_progress(conn, "main", path, self(), 3, [token])
+        :ok = NIF.backup_with_progress(conn, "main", path, self(), 3, [token], nil)
 
         messages = drain_progress_messages()
         pagecounts = messages |> Enum.map(fn {_, pc} -> pc end) |> Enum.uniq()
@@ -116,7 +116,7 @@ defmodule Xqlite.NIF.BackupProgressTest do
         {:ok, 1} = NIF.execute(conn, "INSERT INTO bkp_data VALUES (3, 'gamma')", [])
 
         {:ok, token} = NIF.create_cancel_token()
-        :ok = NIF.backup_with_progress(conn, "main", path, self(), 10, [token])
+        :ok = NIF.backup_with_progress(conn, "main", path, self(), 10, [token], nil)
 
         {:ok, verify_conn} = NIF.open_readonly(path)
 
@@ -139,7 +139,7 @@ defmodule Xqlite.NIF.BackupProgressTest do
         end
 
         {:ok, token} = NIF.create_cancel_token()
-        :ok = NIF.backup_with_progress(conn, "main", path, self(), 10, [token])
+        :ok = NIF.backup_with_progress(conn, "main", path, self(), 10, [token], nil)
 
         {:ok, verify_conn} = NIF.open_readonly(path)
 
@@ -175,7 +175,7 @@ defmodule Xqlite.NIF.BackupProgressTest do
         :ok = NIF.cancel_operation(token)
 
         assert {:error, :operation_cancelled} =
-                 NIF.backup_with_progress(conn, "main", path, self(), 1, [token])
+                 NIF.backup_with_progress(conn, "main", path, self(), 1, [token], nil)
 
         refute File.exists?(path)
       end
@@ -183,7 +183,8 @@ defmodule Xqlite.NIF.BackupProgressTest do
       test "cancellation mid-backup via async cancel", %{conn: conn, backup_path: path} do
         :ok = NIF.execute_batch(conn, "CREATE TABLE bkp_async AS SELECT zeroblob(12e6) AS v;")
         {:ok, token} = NIF.create_cancel_token()
-        task = Task.async(NIF, :backup_with_progress, [conn, "main", path, self(), 1, [token]])
+        args = [conn, "main", path, self(), 1, [token], nil]
+        task = Task.async(NIF, :backup_with_progress, args)
         assert_receive {:xqlite_backup_progress, %{status: :copied}}, 5_000
         :ok = NIF.cancel_operation(token)
         assert {:error, :operation_cancelled} = Task.await(task, 5000)
@@ -203,9 +204,13 @@ defmodule Xqlite.NIF.BackupProgressTest do
         assert {:error, {:database_busy, %{code: code}}} = NIF.backup(conn, "main", path)
 
         assert {:error, {:database_busy, %{code: ^code}}} =
-                 NIF.backup_with_progress(conn, "main", path, self(), 1, [token])
+                 NIF.backup_with_progress(conn, "main", path, self(), 1, [token], :blocked)
 
-        assert_received {:xqlite_backup_progress, %{status: :busy, remaining: nil, total: nil}}
+        assert_received {:xqlite_backup_progress, busy}
+
+        assert busy ==
+                 %{db_name: "main", remaining: nil, total: nil, status: :busy, tag: :blocked}
+
         assert :ok = NIF.rollback(conn)
       end
 
@@ -223,7 +228,10 @@ defmodule Xqlite.NIF.BackupProgressTest do
           "PRAGMA locking_mode = EXCLUSIVE; BEGIN IMMEDIATE; INSERT INTO t VALUES (zeroblob(1))"
 
         :ok = NIF.execute_batch(holder, hold)
-        backup = Task.async(fn -> NIF.backup_with_progress(src, "main", path, me, 1, []) end)
+
+        backup =
+          Task.async(fn -> NIF.backup_with_progress(src, "main", path, me, 1, [], nil) end)
+
         assert_receive {:xqlite_backup_progress, %{status: :copied}}, 5_000
         :ok = Xqlite.commit(holder)
         assert {:error, {:database_busy, _}} = Task.await(backup)
@@ -236,7 +244,7 @@ defmodule Xqlite.NIF.BackupProgressTest do
         dest = "file:#{path}?cache=shared"
         {:ok, writer} = NIF.open(dest)
         :ok = NIF.execute_batch(writer, "BEGIN IMMEDIATE")
-        answer = NIF.backup_with_progress(conn, "main", dest, self(), 1, [])
+        answer = NIF.backup_with_progress(conn, "main", dest, self(), 1, [], nil)
         assert {:error, {:database_locked, %{code: 262}}} = answer
         assert_received {:xqlite_backup_progress, %{status: :busy, remaining: nil, total: nil}}
         NIF.close(writer)
@@ -273,7 +281,7 @@ defmodule Xqlite.NIF.BackupProgressTest do
         end
 
         {:ok, token} = NIF.create_cancel_token()
-        :ok = NIF.backup_with_progress(conn, "main", path, self(), 1, [token])
+        :ok = NIF.backup_with_progress(conn, "main", path, self(), 1, [token], nil)
 
         message_count = length(drain_progress_messages())
         assert message_count >= 3 and message_count <= 20
@@ -291,7 +299,7 @@ defmodule Xqlite.NIF.BackupProgressTest do
         end
 
         {:ok, token} = NIF.create_cancel_token()
-        :ok = NIF.backup_with_progress(conn, "main", path, self(), 1000, [token])
+        :ok = NIF.backup_with_progress(conn, "main", path, self(), 1000, [token], nil)
 
         messages = drain_progress_messages()
         assert length(messages) >= 1
@@ -320,7 +328,8 @@ defmodule Xqlite.NIF.BackupProgressTest do
                    "/no/such/dir/backup.db",
                    self(),
                    10,
-                   [token]
+                   [token],
+                   nil
                  )
       end
 
@@ -334,13 +343,14 @@ defmodule Xqlite.NIF.BackupProgressTest do
                    path,
                    self(),
                    10,
-                   [token]
+                   [token],
+                   nil
                  )
       end
 
       test "empty database backup succeeds", %{conn: conn, backup_path: path} do
         {:ok, token} = NIF.create_cancel_token()
-        assert :ok = NIF.backup_with_progress(conn, "main", path, self(), 10, [token])
+        assert :ok = NIF.backup_with_progress(conn, "main", path, self(), 10, [token], nil)
 
         assert File.exists?(path)
         assert File.stat!(path).size > 0
@@ -369,10 +379,10 @@ defmodule Xqlite.NIF.BackupProgressTest do
         {:ok, token} = NIF.create_cancel_token()
 
         assert {:error, {:invalid_pages_per_step, 0}} =
-                 NIF.backup_with_progress(conn, "main", path, self(), 0, [token])
+                 NIF.backup_with_progress(conn, "main", path, self(), 0, [token], nil)
 
         assert {:error, {:invalid_pages_per_step, -1}} =
-                 NIF.backup_with_progress(conn, "main", path, self(), -1, [token])
+                 NIF.backup_with_progress(conn, "main", path, self(), -1, [token], nil)
 
         refute_received {:xqlite_backup_progress, _}
       end
@@ -391,7 +401,8 @@ defmodule Xqlite.NIF.BackupProgressTest do
                "/tmp/xqlite_closed.db",
                self(),
                10,
-               [token]
+               [token],
+               nil
              )
   end
 
@@ -426,7 +437,7 @@ defmodule Xqlite.NIF.BackupProgressTest do
 
     # Tiny pages_per_step so we fire the send repeatedly against a dead pid.
     # Every send must be a no-op; the backup must complete.
-    assert :ok = NIF.backup_with_progress(conn, "main", dest, dead, 1, [token])
+    assert :ok = NIF.backup_with_progress(conn, "main", dest, dead, 1, [token], nil)
 
     assert File.exists?(dest)
     assert File.stat!(dest).size > 0
@@ -460,7 +471,7 @@ defmodule Xqlite.NIF.BackupProgressTest do
       end)
 
     {:ok, token} = NIF.create_cancel_token()
-    :ok = NIF.backup_with_progress(conn, "main", dest, forwarder, 5, [token])
+    :ok = NIF.backup_with_progress(conn, "main", dest, forwarder, 5, [token], nil)
 
     assert_receive {:forwarded_backup_progress,
                     {:xqlite_backup_progress, %{remaining: remaining, total: pagecount}}},

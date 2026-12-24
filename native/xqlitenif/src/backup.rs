@@ -1,7 +1,9 @@
+use crate::atoms;
 use crate::cancel::cancel_if_signalled;
 use crate::error::XqliteError;
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags, ffi};
+use rustler::Atom;
 use std::ffi::c_int;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -19,7 +21,7 @@ pub(crate) fn backup_to(
     dest_path: &str,
     pages: c_int,
     tokens: &[Arc<AtomicBool>],
-    on_step: impl FnMut(Option<(c_int, c_int)>, &[u8]),
+    on_step: impl FnMut(Option<(c_int, c_int)>, Atom),
 ) -> Result<(), XqliteError> {
     cancel_if_signalled(tokens)?;
     let mut dst = open_file(dest_path, OpenFlags::default())?;
@@ -86,7 +88,7 @@ fn run(
     backup: &Backup<'_, '_>,
     pages: c_int,
     tokens: &[Arc<AtomicBool>],
-    mut on_step: impl FnMut(Option<(c_int, c_int)>, &[u8]),
+    mut on_step: impl FnMut(Option<(c_int, c_int)>, Atom),
 ) -> Result<(), XqliteError> {
     let mut counts = None;
     let code = loop {
@@ -104,7 +106,7 @@ fn run(
         if matches!(step, StepResult::Done | StepResult::More) {
             let progress = backup.progress();
             counts = Some((progress.remaining, progress.pagecount));
-            on_step(counts, b"copied");
+            on_step(counts, atoms::copied());
         }
         match step {
             StepResult::Done => return Ok(()),
@@ -113,7 +115,7 @@ fn run(
             _locked => break ffi::SQLITE_LOCKED,
         }
     };
-    on_step(counts, b"busy");
+    on_step(counts, atoms::busy());
     Err(rejected_step(code))
 }
 
