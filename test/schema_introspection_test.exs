@@ -378,6 +378,11 @@ defmodule Xqlite.SchemaIntrospectionTest do
         ]
 
         assert {:ok, ^expected_expr} = NIF.schema_index_columns(conn, "idx_users_name_lower")
+
+        :ok = NIF.execute_batch(conn, "CREATE INDEX idx_items_value ON items(value);")
+
+        assert {:ok, [%{name: "value"}, %{name: "sku", is_key_column: false}]} =
+                 NIF.schema_index_columns(conn, "idx_items_value")
       end
 
       test "get_create_sql returns original SQL for various objects", %{conn: conn} do

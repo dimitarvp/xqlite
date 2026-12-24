@@ -56,10 +56,10 @@ pub(crate) unsafe fn install_callback(conn: &Connection, list: &HookList<CommitS
 
 /// # Safety
 ///
-/// See `busy_handler::send_busy_to_pid`.
+/// Sends with a NULL `caller_env`, which `hook_util`'s module doc covers.
 unsafe fn send_commit_to_pid(pid: &LocalPid) {
     // SAFETY: every enif_* call operates on a freshly allocated msg_env and no
-    // references are retained across the send (see `send_busy_to_pid`).
+    // references are retained across the send.
     unsafe {
         hook_util::send_message_to_pid(pid, |msg_env| {
             let tag = hook_util::make_atom(msg_env, b"xqlite_commit");

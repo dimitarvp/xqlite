@@ -408,7 +408,7 @@ message is sent. Repair and commit again, or call `Xqlite.rollback/1`.
 statement is run to its end, reset or finalized, or the blob is closed. A
 constraint error inside the transaction, under the default `ABORT`, undoes
 only its own statement. `Xqlite.close/1` rolls an open transaction back and
-sends no message.
+sends `{:xqlite_rollback}` to the rollback subscribers.
 
 ### Delete sessions before the connection
 

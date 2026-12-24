@@ -162,6 +162,16 @@ inside, write it again once the transaction has ended.
   through `Xqlite.retry_busy/3`: the apply reads before it writes, and
   SQLite does not wait for the write lock once a transaction has read.
   Open the transaction with `Xqlite.begin(conn, :immediate)`.
+- `XqliteNIF.changeset_apply/3` skips the changes for a table that the target's
+  `main` database lacks, that has fewer columns there, or whose primary key is
+  laid out differently there, under every strategy, and still answers `:ok`. It
+  is SQLite's own rule (`sessionChangesetApply` in `sqlite3.c`), and the only
+  trace is a line in SQLite's log, which `XqliteNIF.register_log_hook/1` sends
+  you as `{:xqlite_log, 17, _}`. Compare the tables before you apply.
+- A target table with no primary key is not skipped when the changeset's key is
+  its first column alone: SQLite takes the table's rowid for that column, so
+  the key becomes the rowid, every other value lands one column too early, and
+  the apply can answer `:ok`. Give the target the same primary key.
 
 ## Values
 
@@ -270,7 +280,12 @@ inside, write it again once the transaction has ended.
   `XqliteNIF.blob_close/1` end them and answer a commit that fails there.
   When `close/1` ends such a handle, no call answers: SQLite rolls the writes
   back, and only the connection's rollback-hook subscribers hear it, as
-  `{:xqlite_rollback}`. End such handles yourself.
+  `{:xqlite_rollback}`. End such handles yourself. A blob read, write or size
+  call that meets a row its own connection has changed since the open ends the
+  handle too: inside that call SQLite finalizes the blob's statement and drops
+  the result (`blobReadWrite` in `sqlite3.c`). In autocommit mode that commits
+  the connection's pending writes, or rolls them back when the commit fails,
+  and the call answers code 4 either way.
 - A statement, stream or blob that has started and not finished stops some schema
   changes on its own connection, which then answer
   `{:error, {:database_locked, %{code: 6, message: _}}}`. A write (a `RETURNING`
@@ -283,6 +298,18 @@ inside, write it again once the transaction has ended.
   table without that column, until the write ends; the database itself is
   unchanged. These are SQLite's own rules and no wait helps: finish, reset or close
   the handle first, then change the schema.
+- After a `ROLLBACK`, or a `ROLLBACK TO`, that undid a schema change, finalize or
+  reset the connection's statements and close its streams before the next
+  `CREATE INDEX`. A statement still reading a table that the rollback took away
+  should end with `{:error, {:sqlite_failure, 4, 516, _}}`. A `CREATE INDEX` on
+  the same connection, on any table, takes that mark off it. If the statement
+  then opens its table again, as a join inside a recursive query does for each
+  row, it reads whatever now lies in the lost table's place: it hands back the
+  rows of a table created since, with no error, or answers code 11, a malformed
+  database, when there is none. It is SQLite's own behaviour: a `CREATE INDEX`
+  lets running statements finish (`sqlite3CreateIndex` and
+  `sqlite3ExpirePreparedStatements` in `sqlite3.c`), also those the rollback had
+  ended. The other schema statements leave the error in place.
 - [After a blob call answers code 4, close the handle](gotchas.md#after-a-blob-call-answers-code-4-close-the-handle):
   SQLite has ended it; open a new one.
 
@@ -294,8 +321,20 @@ inside, write it again once the transaction has ended.
   error until the limit is raised: SQLite reads a schema under the
   caller's limit. A load (`Xqlite.deserialize/4`) on a connection whose
   schema SQLite has not read yet answers `{:error, {:sqlite_failure, 11,
-  11, _}}` under such a limit and replaces nothing; the library's own
-  schema re-read after a load is not subject to the limit.
+  11, _}}` under such a limit and replaces nothing. On any other connection
+  the load can answer `:ok`, but it drops the schemas SQLite had read, and
+  SQLite reads them again at your next statement that needs one, under your
+  limit. That statement then answers the same error; raise the limit, and
+  it reads the loaded tables.
+- Inside a transaction, a `CREATE TRIGGER` that passes the `:schema` limit
+  answers `{:error, {:sqlite_failure, 4, 4, _}}`, yet a `COMMIT` after it
+  stores the trigger, which fires once the limit is raised. Only a rollback
+  removes it: call `Xqlite.rollback/1`, or `Xqlite.rollback_to_savepoint/2`
+  with a savepoint made before the statement. SQLite checks this limit when
+  it loads the new object, after the statement wrote it to `sqlite_schema`,
+  and it keeps no statement journal for this one statement, so nothing undoes
+  the write (`sqlite3FinishTrigger` in `sqlite3.c`). In autocommit mode, and
+  for every other `CREATE`, nothing stays stored.
 
 ## Deployment
 

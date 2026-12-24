@@ -113,6 +113,24 @@ defmodule Xqlite.ConnectionLimitLawTest do
       assert {:ok, _} = Xqlite.execute(conn, "CREATE TABLE extra (x)")
     end
 
+    test "a COMMIT stores the CREATE TRIGGER that :schema stopped, and no other CREATE",
+         %{conn: conn} do
+      assert {:ok, _} = Xqlite.execute(conn, "CREATE TABLE a (x)")
+      others = ["TABLE extra (x)", "INDEX extra ON a (x)", "VIEW extra AS SELECT 1"]
+      trigger = "TRIGGER extra AFTER INSERT ON a BEGIN SELECT 1; END"
+      cases = for(other <- others, do: {other, :commit, 0})
+
+      for {sql, ending, stored} <- cases ++ [{trigger, :rollback, 0}, {trigger, :commit, 1}] do
+        assert {:ok, 2} = Xqlite.put_limit(conn, :schema, 2)
+        assert :ok = Xqlite.begin(conn)
+        assert {:error, {:sqlite_failure, 4, 4, _}} = Xqlite.execute(conn, "CREATE " <> sql)
+        assert :ok = apply(Xqlite, ending, [conn])
+        assert {:ok, 9} = Xqlite.put_limit(conn, :schema, 9)
+        count = "SELECT count(*) FROM sqlite_schema WHERE name = 'extra'"
+        assert {:ok, %{rows: [[^stored]]}} = Xqlite.query(conn, count)
+      end
+    end
+
     test "past :trigger_steps a CREATE TRIGGER fails, and so does reading a stored one",
          %{conn: conn} do
       trigger = "CREATE TRIGGER two AFTER INSERT ON t BEGIN SELECT 1; SELECT 2; END"

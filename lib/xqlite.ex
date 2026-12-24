@@ -2458,11 +2458,11 @@ defmodule Xqlite do
   `PRAGMA quick_check` judges the rest.
 
   Statements and streams prepared before a load run against the loaded schema:
-  SQLite prepares each again at its next step. The connection reads its
-  schemas again, so a TEMP trigger on a table of the target fires on the
+  SQLite prepares each again at its next step. The load drops every cached
+  schema of the connection, and the next statement that needs one reads it
+  again, so a TEMP trigger on a table of the target fires on the
   loaded table, and one whose table the image lacks stays idle until a load
-  brings that table back; `PRAGMA writable_schema` is off afterwards. That
-  re-read drops every cached schema of the connection, and a running
+  brings that table back; `PRAGMA writable_schema` is off afterwards. A running
   statement may read a table definition on every row, so a statement or
   stream still running on any schema, or a blob open on one, makes the load
   answer `{:error, :statement_mid_run}` and replace nothing.

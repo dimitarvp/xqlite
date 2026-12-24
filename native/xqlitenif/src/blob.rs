@@ -51,7 +51,8 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 /// holds the connection `Mutex` for its whole duration (the raw-handle locking
 /// rule) via `with_live_blob`/`close`; `conn_resource_arc` keeps the
 /// `XqliteConn` *resource* alive so the Mutex is always lockable, even after
-/// the inner `Connection` is gone.
+/// the inner `Connection` is gone. Only a dropped connection's close job (`release.rs`)
+/// closes a blob, one still queued, without the Mutex: the job owns the `Connection`.
 pub(crate) struct XqliteBlob {
     pub(crate) blob: Arc<AtomicPtr<ffi::sqlite3_blob>>,
     pub(crate) conn_resource_arc: ResourceArc<XqliteConn>,

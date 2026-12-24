@@ -1,8 +1,9 @@
 //! The release thread. Every resource destructor runs on one of the BEAM's normal
-//! schedulers, so none takes a connection lock or calls SQLite: a collected handle
+//! schedulers, so none takes a connection lock or releases a handle: a collected one
 //! is queued on its connection and wakes this one thread, which takes the lock with
 //! `try_lock` only, so a busy connection never holds up the others, and a
-//! connection dropped without `close/1` is closed here.
+//! connection dropped without `close/1` is closed here. Its destructor only clears callback
+//! slots, and closes it there only if its lock is poisoned or this thread has ended.
 
 use crate::cancel::XqliteCancelToken;
 use crate::connection::{CallbackBoxes, ChildHandle, Orphan, XqliteConn};

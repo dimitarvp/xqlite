@@ -100,8 +100,10 @@ defmodule Xqlite.Telemetry do
                           scan_count}
 
   `wall_time_ns` is the time the NIF measured around the statement's steps
-  with a monotonic clock. `:cancellable?` is `true` iff
-  the call was given cancel tokens through `:cancel_tokens`. `changes` is
+  with a monotonic clock. `:cancellable?` is `true` iff `:cancel_tokens` was
+  given and is neither `nil` nor `[]`. It is read before the tokens are checked,
+  so a call that then answers `{:error, {:invalid_cancel_tokens, _}}` has it
+  `true` too. `changes` is
   `sqlite3_changes()` read beside the rows; it is `nil` on error.
   `params_count` counts the proper prefix of
   the list the caller passed, which is also the number bound: the

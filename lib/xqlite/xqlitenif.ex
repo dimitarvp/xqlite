@@ -1049,14 +1049,13 @@ defmodule XqliteNIF do
   Each struct contains:
     - `:index_column_sequence` (integer()): 0-based position of this column in the index key.
     - `:table_column_id` (integer()): ID of the column in the base table (`cid` from
-      `PRAGMA table_info`). `-1` for expressions not directly on a table column,
-      or for the rowid. `-2` is sometimes used by SQLite for expressions in `PRAGMA index_xinfo`.
+      `PRAGMA table_info`), `-1` for the rowid, or `-2` for an expression.
     - `:name` (String.t() | nil): Name of the table column, or `nil` if the index is
       on an expression or rowid.
     - `:sort_order` (atom): Sort order (e.g., `:asc`, `:desc`).
     - `:collation` (String.t()): Name of the collation sequence used.
-    - `:is_key_column` (boolean()): `true` if part of the primary index key, `false` if an
-      "included" column (SQLite >= 3.9.0).
+    - `:is_key_column` (boolean()): `true` if part of the index key, `false` for what SQLite
+      stores behind it, as `Xqlite.Schema.IndexColumnInfo` says.
   The first `:name` that is not UTF-8 answers
   `{:error, {:column_name_not_utf8, %{column: table_column_id, name: bytes}}}`.
   Returns `{:error, reason}` for other failures.
@@ -2296,8 +2295,11 @@ defmodule XqliteNIF do
   @doc """
   Captures a patchset from the session.
 
-  Like `session_changeset/1` but the patchset format is more compact —
-  it omits original primary key values for UPDATE operations. It accumulates
+  Like `session_changeset/1`, but more compact: an UPDATE holds the primary key
+  and the new values, without the old values of the other columns, and a DELETE
+  holds the key alone. An apply therefore cannot see that the target's row
+  differs, and updates or deletes it under every strategy, so an UPDATE shipped
+  again applies with no conflict; a missing row still conflicts. It accumulates
   the same way: a capture clears nothing.
   """
   @spec session_patchset(session :: reference()) :: {:ok, binary()} | Xqlite.error()
@@ -2333,6 +2335,11 @@ defmodule XqliteNIF do
   - `:abort` — abort the entire apply operation
 
   Any other atom returns `{:error, {:invalid_conflict_strategy, strategy}}`.
+
+  Changes for a table that the target's `main` database lacks, that has fewer columns
+  there, or whose primary key is laid out differently there are skipped under every
+  strategy, and the apply still answers `:ok`; only `register_log_hook/1` subscribers hear
+  of it. The Known limitations guide says more, also on a target table with no primary key.
 
   A changeset that would leave the connection holding a foreign-key violation,
   its own or one the caller's open transaction holds, is rolled back whole under

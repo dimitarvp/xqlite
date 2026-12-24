@@ -616,6 +616,7 @@ defmodule Xqlite.NIF.SerializeTest do
         {:ok, ^n} = Xqlite.put_limit(conn, :sql_length, n)
         assert :ok = Xqlite.deserialize(conn, image)
         assert {:ok, ^n} = Xqlite.get_limit(conn, :sql_length)
+        assert {:error, {:sqlite_failure, 11, 11, _}} = NIF.query(conn, "SELECT a FROM t", [])
         {:ok, ^default} = Xqlite.put_limit(conn, :sql_length, default)
         assert :done = NIF.stmt_step(insert)
         :ok = NIF.stmt_finalize(insert)

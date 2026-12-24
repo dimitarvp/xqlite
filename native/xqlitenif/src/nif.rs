@@ -1313,8 +1313,7 @@ fn stream_fetch_impl<'a>(
     let conn_lock_guard = match stream_handle.conn_resource_arc.conn.lock() {
         Ok(guard) => connection::ConnGuard::new(&stream_handle.conn_resource_arc, guard),
         Err(p_err_conn) => {
-            // SAFETY: the Mutex is poisoned, so no other thread can enter
-            // SQLite on this connection. The registry result is dropped: the
+            // SAFETY: `p_err_conn` still holds the guard. The registry result is dropped: the
             // poisoning is what the caller has to hear about.
             let _ = unsafe { finalize_stream_stmt_locked(&stream_handle) };
             return (
@@ -1750,7 +1749,8 @@ fn deserialize<'a>(
         let swap_sql_length = |value| unsafe {
             ffi::sqlite3_limit(conn.handle(), ffi::SQLITE_LIMIT_SQL_LENGTH, value)
         };
-        // RESET makes SQLite re-read every schema, rebinding TEMP triggers to the loaded tables;
+        // RESET, whose own text the raised limit lets through, drops every cached schema, so the
+        // next statement's read binds TEMP triggers to the loaded tables;
         // the authorizer re-install then expires every prepared statement.
         let reset = {
             let _caller_limit =

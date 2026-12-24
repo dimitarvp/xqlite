@@ -192,7 +192,7 @@ defmodule Xqlite.XqliteTelemetryTest do
   end
 
   describe "Xqlite.query/4 telemetry with cancel tokens" do
-    test "cancellable? is true only when a token is given", %{conn: conn} do
+    test "cancellable? is true for any cancel_tokens but nil and []", %{conn: conn} do
       :ok = XqliteNIF.execute_batch(conn, "CREATE TABLE t(id INTEGER PRIMARY KEY);")
       :ok = XqliteNIF.execute_batch(conn, "INSERT INTO t VALUES (1), (2);")
 
@@ -213,6 +213,8 @@ defmodule Xqlite.XqliteTelemetryTest do
 
       {:ok, _} = Xqlite.query(conn, "SELECT * FROM t", [], cancel_tokens: [])
       assert_receive {:telemetry_event, [:xqlite, :query, :start], _, %{cancellable?: false}}
+      {:error, {:invalid_cancel_tokens, _}} = Xqlite.query(conn, "", [], cancel_tokens: :x)
+      assert_receive {:telemetry_event, [:xqlite, :query, :start], _, %{cancellable?: true}}
       detach(handler_id)
     end
 

@@ -669,6 +669,37 @@ defmodule Xqlite.NIF.SessionTest do
       assert {:ok, %{rows: [[1, "a2"], [3, "c"]]}} = read.()
     end
 
+    test "a patchset updates and deletes rows that differ, where a changeset conflicts",
+         %{conn: conn} do
+      {:ok, source} = NIF.open_in_memory(":memory:")
+      ddl = "CREATE TABLE r (id INTEGER PRIMARY KEY, v); INSERT INTO r VALUES (1, 1), (2, 2);"
+      for db <- [source, conn], do: :ok = NIF.execute_batch(db, ddl)
+      {:ok, session} = NIF.session_new(source)
+      :ok = NIF.session_attach(session, "r")
+      :ok = NIF.execute_batch(source, "DELETE FROM r WHERE v = 2; UPDATE r SET v = 5;")
+      {:ok, full} = NIF.session_changeset(session)
+      {:ok, patch} = NIF.session_patchset(session)
+
+      for _update_shipped_again <- 1..2 do
+        :ok = NIF.execute_batch(conn, "INSERT OR REPLACE INTO r VALUES (2, 9);")
+        assert {:error, {:sqlite_failure, 4, 4, _}} = NIF.changeset_apply(conn, full, :abort)
+        assert :ok = NIF.changeset_apply(conn, patch, :abort)
+        assert {:ok, %{rows: [[1, 5]]}} = NIF.query(conn, "SELECT * FROM r", [])
+      end
+
+      assert {:error, {:sqlite_failure, 4, 4, _}} = NIF.changeset_apply(conn, patch, :abort)
+    end
+
+    test "every strategy skips a table the target lacks or keys differently and answers :ok",
+         %{conn: conn} do
+      for {table, cols} <- [gone: "id", r: "id INTEGER PRIMARY KEY", r: "id, pid PRIMARY KEY"],
+          strategy <- [:omit, :replace, :abort] do
+        :ok = NIF.execute_batch(conn, "DROP TABLE IF EXISTS r; CREATE TABLE r (#{cols});")
+        assert :ok = NIF.changeset_apply(conn, changeset_for("#{table}", [[1, 1]]), strategy)
+        assert {:ok, %{rows: []}} = NIF.query(conn, "SELECT * FROM r", [])
+      end
+    end
+
     property "no strategy commits a changeset that leaves a foreign key broken", %{conn: conn} do
       assert {:ok, _} = NIF.set_pragma(conn, "journal_mode", "MEMORY")
       assert {:ok, _} = NIF.set_pragma(conn, "synchronous", "OFF")
