@@ -4,7 +4,8 @@ use crate::error::XqliteError;
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags, ffi};
 use rustler::Atom;
-use std::ffi::c_int;
+use std::ffi::{CString, c_int};
+use std::ptr::null_mut;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -33,7 +34,8 @@ pub(crate) fn backup_to(
 /// is opened read-only and never created. A source with no pages is rejected
 /// before anything is copied, and so is a copy while any statement, stream or
 /// blob of the connection is mid-run, since the copy's end drops every cached
-/// schema.
+/// schema. The copy brings the source's header along, so a WAL source goes
+/// through `rollback_copy` where the connection could not open the result.
 pub(crate) fn restore_from(
     conn: &mut Connection,
     db_name: &str,
@@ -50,13 +52,59 @@ pub(crate) fn restore_from(
         | OpenFlags::SQLITE_OPEN_URI;
     let src = open_file(src_path, flags)?;
     crate::limits::set_opening(&src, Some(conn));
+    // One read transaction, so no other connection changes the journal mode before the copy.
+    src.execute_batch("BEGIN")?;
     let pages: i64 = src.query_row("PRAGMA page_count", [], |row| row.get(0))?;
     if pages == 0 {
         return Err(XqliteError::NoPages);
     }
+    let journal: String = src.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
     crate::progress_dispatch::require_idle(conn)?;
+    let src = match journal == "wal" && rejects_wal_header(conn, db_name)? {
+        true => rollback_copy(src, pages)?,
+        false => src,
+    };
     let restore = Backup::new_with_names(&src, "main", conn, db_name)?;
     run(&restore, ALL_PAGES, &[], |_, _| ())
+}
+
+/// Whether SQLite would answer `SQLITE_CANTOPEN` for `db_name` once its header
+/// says WAL, as `sqlite3PagerWalSupported` decides it: the file has no shared
+/// memory, as a loaded image has none, or was opened with `nolock=1`. A
+/// `:memory:` database has no file methods, and SQLite ignores its header there.
+fn rejects_wal_header(conn: &Connection, db_name: &str) -> Result<bool, XqliteError> {
+    let name = CString::new(db_name).map_err(|_| XqliteError::NulErrorInString)?;
+    let mut file: *mut ffi::sqlite3_file = null_mut();
+    // SAFETY: the caller holds the connection Mutex, so `handle()` is the live `sqlite3*`.
+    // SQLite sets `file` to the database's open file or leaves it NULL; the file, its methods
+    // and its name live until the database is closed.
+    unsafe {
+        let pointer = (&raw mut file).cast();
+        let handle = conn.handle();
+        ffi::sqlite3_file_control(
+            handle,
+            name.as_ptr(),
+            ffi::SQLITE_FCNTL_FILE_POINTER,
+            pointer,
+        );
+        let path = ffi::sqlite3_db_filename(handle, name.as_ptr());
+        let no_lock = ffi::sqlite3_uri_boolean(path, c"nolock".as_ptr(), 0) != 0;
+        let methods = file.as_ref().and_then(|file| file.pMethods.as_ref());
+        Ok(methods.is_some_and(|methods| {
+            no_lock || methods.iVersion < 2 || methods.xShmMap.is_none()
+        }))
+    }
+}
+
+/// `src` in memory with a rollback-journal header, as `deserialize` loads an image.
+fn rollback_copy(mut src: Connection, pages: i64) -> Result<Connection, XqliteError> {
+    let image = src
+        .serialize("main")
+        .and_then(|image| crate::nif::rollback_image(&image))
+        .map_err(|_| crate::nif::serialize_failure(&src, pages))?;
+    let mut copy = crate::connection::open(":memory:", OpenFlags::default())?;
+    copy.deserialize("main", image, true)?;
+    Ok(copy)
 }
 
 /// Opens the file at `path` with no busy wait, so a lock another connection

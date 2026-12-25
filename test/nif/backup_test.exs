@@ -1,5 +1,6 @@
 defmodule Xqlite.NIF.BackupTest do
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   import Xqlite.TestUtil, only: [connection_openers: 0, find_opener_mfa!: 1, tmp_db_path: 1]
 
@@ -267,6 +268,25 @@ defmodule Xqlite.NIF.BackupTest do
         NIF.close(dest_conn)
       end
 
+      test "a WAL database's file restores over a loaded database, main or attached",
+           %{conn: conn, backup_path: path} do
+        {:ok, src} = Xqlite.open(path)
+        :ok = NIF.execute_batch(src, "CREATE TABLE t (v); INSERT INTO t VALUES (1), (2);")
+        :ok = NIF.close(src)
+        assert <<_::binary-size(18), 2, 2, _::binary>> = image = File.read!(path)
+        :ok = NIF.execute_batch(conn, "ATTACH ':memory:' AS other")
+
+        for db_name <- ["main", "other"] do
+          :ok = Xqlite.deserialize(conn, image, db_name)
+          assert :ok = Xqlite.restore(conn, path, db_name)
+
+          assert {:ok, %{rows: [[2]]}} =
+                   NIF.query(conn, "SELECT count(*) FROM #{db_name}.t", [])
+
+          assert {:ok, 1} = NIF.execute(conn, "INSERT INTO #{db_name}.t VALUES (3)", [])
+        end
+      end
+
       # -------------------------------------------------------------------
       # restore — error cases
       # -------------------------------------------------------------------
@@ -432,6 +452,89 @@ defmodule Xqlite.NIF.BackupTest do
              NIF.query(dst, "SELECT * FROM xfer", [])
 
     NIF.close(dst)
+  end
+
+  # SQLite rejects a source only over an image loaded read-only, and over a database in memory
+  # whose page size is another one.
+  property "after a restore the connection reads and writes the source, or keeps what it had" do
+    sources = for journal <- [:wal, :delete], size <- [512, 4096], do: source(journal, size)
+    [file, no_lock] = [tmp_db_path("restore_law"), tmp_db_path("restore_law")]
+    shared = "file:/xqlite_restore_law_#{:erlang.unique_integer([:positive])}?vfs=memdb"
+    in_memory = [":memory:", "", shared]
+
+    check all(
+            {src, path, size, _image} <- member_of(sources),
+            storage <- member_of([file, "file:#{no_lock}?nolock=1" | in_memory]),
+            db_name <- member_of(["main", "other"]),
+            loaded <- member_of([nil | sources]),
+            read_only <- boolean(),
+            values <- list_of(binary(), max_length: 3),
+            max_runs: 2000
+          ) do
+      conn = restore_target(storage, db_name)
+
+      rejected =
+        case loaded do
+          nil ->
+            storage in in_memory and size != 4096
+
+          {_src, _path, loaded_size, image} ->
+            :ok = NIF.deserialize(conn, db_name, image, read_only)
+            read_only or loaded_size != size
+        end
+
+      :ok = NIF.execute_batch(src, "DELETE FROM t")
+      for v <- values, do: {:ok, 1} = NIF.execute(src, "INSERT INTO t VALUES (?1)", [v])
+
+      case NIF.restore(conn, db_name, path) do
+        :ok ->
+          refute rejected
+          assert Enum.map(values, &[&1]) == rows(conn, "SELECT v FROM #{db_name}.t")
+          assert {:ok, 1} = NIF.execute(conn, "INSERT INTO #{db_name}.t VALUES (0)", [])
+
+        {:error, _reason} ->
+          assert rejected
+          assert [[0]] == rows(conn, "SELECT x FROM #{db_name}.kept")
+      end
+
+      assert :ok = NIF.close(conn)
+    end
+
+    for {src, _path, _size, _image} <- sources, do: :ok = NIF.close(src)
+  end
+
+  defp source(journal, page_size) do
+    path = tmp_db_path("restore_source")
+    {:ok, src} = NIF.open(path)
+
+    :ok =
+      NIF.execute_batch(src, """
+      PRAGMA synchronous = OFF; PRAGMA page_size = #{page_size}; PRAGMA journal_mode = #{journal};
+      CREATE TABLE kept (x); INSERT INTO kept VALUES (0);
+      """)
+
+    {:ok, image} = NIF.serialize(src, "main")
+    :ok = NIF.execute_batch(src, "DROP TABLE kept; CREATE TABLE t (v);")
+    {src, path, page_size, image}
+  end
+
+  defp restore_target(storage, db_name) do
+    {:ok, conn} = NIF.open(if db_name == "main", do: storage, else: ":memory:")
+    if db_name != "main", do: {:ok, _} = NIF.execute(conn, "ATTACH ?1 AS other", [storage])
+
+    :ok =
+      NIF.execute_batch(conn, """
+      PRAGMA #{db_name}.synchronous = OFF; PRAGMA #{db_name}.journal_mode = DELETE;
+      DROP TABLE IF EXISTS #{db_name}.t; DROP TABLE IF EXISTS #{db_name}.kept;
+      CREATE TABLE #{db_name}.kept (x); INSERT INTO #{db_name}.kept VALUES (0);
+      """)
+
+    conn
+  end
+
+  defp rows(conn, sql) do
+    assert {:ok, %{rows: rows}} = NIF.query(conn, sql, [])
+    rows
   end
 
   for journal <- [:wal, :delete] do

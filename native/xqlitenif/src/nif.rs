@@ -1720,7 +1720,7 @@ fn serialize<'a>(
 /// memory or could not read a page; SQLite's own code, fresh after xqlite's `page_count` read,
 /// names the cause SQLite recorded, and no code with no pages is a database with
 /// none to copy, such as an empty one whose first page SQLite cannot write.
-fn serialize_failure(conn: &Connection, pages: i64) -> XqliteError {
+pub(crate) fn serialize_failure(conn: &Connection, pages: i64) -> XqliteError {
     // SAFETY: the caller holds the connection Mutex, so `handle()` is the live
     // `sqlite3*` and no other call runs on it.
     let code = unsafe { ffi::sqlite3_extended_errcode(conn.handle()) };
@@ -1854,7 +1854,7 @@ fn judge_image_encoding(
 /// cannot open, and SQLite documents this change before a deserialize.
 /// Its buffer is longer by the zeroed spare bytes SQLite's header advises, which
 /// a malformed image can make SQLite read; they count in no size SQLite is told.
-fn rollback_image(bytes: &[u8]) -> rusqlite::Result<OwnedData> {
+pub(crate) fn rollback_image(bytes: &[u8]) -> rusqlite::Result<OwnedData> {
     const SPARE_BYTES: usize = 20;
     let no_memory =
         || rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_NOMEM), None);

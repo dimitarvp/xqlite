@@ -363,6 +363,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A connection stays usable after `Xqlite.restore/3` of a WAL-mode file over a
+  database that `Xqlite.deserialize/4` loaded.** The restore returned `:ok`, and every
+  later call that read that database, another restore included, returned
+  `{:error, {:sqlite_failure, %{code: 14, message: "unable to open database file"}}}`:
+  the copy brought the file's WAL header along, and a database in memory cannot use WAL.
+  The same happened to a database opened with `nolock=1` or through a VFS without
+  shared memory, such as `memdb`. The restored database is now in rollback-journal mode
+  there, as after a `deserialize/4` of the same database, and the call holds one more
+  copy of the source in memory while it runs.
+
 - **A progress tag comes back as the atom you gave.** A `:tag` of
   `Xqlite.register_progress_hook/3` that was not ASCII came back in the
   messages as another atom, and one longer than 255 bytes ended the whole VM.

@@ -2694,6 +2694,10 @@ defmodule Xqlite do
   any database, or a blob open on one, answers
   `{:error, :statement_mid_run}` and copies nothing. It copies in one step, as `backup/3` does.
 
+  Over a database that cannot use WAL, a WAL-mode source becomes a rollback-journal
+  database: one `deserialize/4` loaded, or one opened with `nolock=1` or through a
+  VFS without shared memory. The call then holds one more copy of the source in memory.
+
   A source with no pages, such as the empty file a failed `backup/3` leaves,
   answers `{:error, :no_pages}`, and a connection `open_readonly/1` or
   `open_in_memory_readonly/1` opened answers
