@@ -178,6 +178,45 @@ defmodule Xqlite.NIF.BackupTest do
         NIF.close(verify_conn)
       end
 
+      test "a backup over a file replaces it, or keeps it and names the two page sizes",
+           %{conn: conn, backup_path: path} do
+        [[size]] = rows(conn, "PRAGMA page_size")
+        :ok = NIF.execute_batch(conn, "CREATE TABLE t (v);")
+        :ok = Xqlite.set_authorizer(conn, [:pragma])
+
+        for held <- [512, 4096, 16_384],
+            journal <- ["DELETE", "WAL"],
+            mode <- ["rw", "ro"],
+            copy <- [&Xqlite.backup/2, &Xqlite.backup_with_progress(&1, &2, self())] do
+          File.rm(path)
+          {:ok, file} = NIF.open(path)
+
+          :ok =
+            NIF.execute_batch(file, """
+            PRAGMA page_size = #{held}; PRAGMA journal_mode = #{journal}; CREATE TABLE kept (x);
+            """)
+
+          :ok = NIF.close(file)
+          answer = copy.(conn, "file:#{path}?mode=#{mode}")
+
+          cond do
+            mode == "ro" ->
+              assert {:error, {:read_only_database, %{code: 8}}} = answer
+
+            journal == "WAL" and held != size ->
+              assert answer == page_size_mismatch(size, held)
+
+            true ->
+              assert :ok = answer
+          end
+
+          {:ok, file} = NIF.open(path)
+          table = if answer == :ok, do: "t", else: "kept"
+          assert [[table]] == rows(file, "SELECT name FROM sqlite_schema")
+          :ok = NIF.close(file)
+        end
+      end
+
       test "backup large database with many rows", %{conn: conn, backup_path: path} do
         :ok =
           NIF.execute_batch(conn, "CREATE TABLE bk_large (id INTEGER PRIMARY KEY, data TEXT);")
@@ -285,6 +324,28 @@ defmodule Xqlite.NIF.BackupTest do
 
           assert {:ok, 1} = NIF.execute(conn, "INSERT INTO #{db_name}.t VALUES (3)", [])
         end
+      end
+
+      test "a file of another page size is refused over a database in memory, which loads its bytes",
+           %{conn: conn, backup_path: path} do
+        {:ok, src} = NIF.open(path)
+
+        :ok =
+          NIF.execute_batch(src, """
+          PRAGMA page_size = 512; CREATE TABLE t (v); INSERT INTO t VALUES (1);
+          """)
+
+        :ok = NIF.close(src)
+
+        :ok =
+          NIF.execute_batch(conn, "ATTACH ':memory:' AS other; CREATE TABLE other.kept (x)")
+
+        :ok = Xqlite.set_authorizer(conn, [:pragma])
+
+        assert page_size_mismatch(512, 4096) == Xqlite.restore(conn, path, "other")
+        assert [] == rows(conn, "SELECT x FROM other.kept")
+        assert :ok = Xqlite.deserialize(conn, File.read!(path), "other")
+        assert [[1]] == rows(conn, "SELECT v FROM other.t")
       end
 
       # -------------------------------------------------------------------
@@ -454,8 +515,6 @@ defmodule Xqlite.NIF.BackupTest do
     NIF.close(dst)
   end
 
-  # SQLite rejects a source only over an image loaded read-only, and over a database in memory
-  # whose page size is another one.
   property "after a restore the connection reads and writes the source, or keeps what it had" do
     sources = for journal <- [:wal, :delete], size <- [512, 4096], do: source(journal, size)
     [file, no_lock] = [tmp_db_path("restore_law"), tmp_db_path("restore_law")]
@@ -466,34 +525,49 @@ defmodule Xqlite.NIF.BackupTest do
             {src, path, size, _image} <- member_of(sources),
             storage <- member_of([file, "file:#{no_lock}?nolock=1" | in_memory]),
             db_name <- member_of(["main", "other"]),
+            journal <- member_of(["DELETE", "WAL"]),
             loaded <- member_of([nil | sources]),
             read_only <- boolean(),
             values <- list_of(binary(), max_length: 3),
             max_runs: 2000
           ) do
-      conn = restore_target(storage, db_name)
+      conn = restore_target(storage, db_name, journal)
 
-      rejected =
+      [[stored]] = rows(conn, "PRAGMA #{db_name}.page_size")
+      [[mode]] = rows(conn, "PRAGMA #{db_name}.journal_mode")
+
+      held =
         case loaded do
           nil ->
-            storage in in_memory and size != 4096
+            stored
 
           {_src, _path, loaded_size, image} ->
             :ok = NIF.deserialize(conn, db_name, image, read_only)
-            read_only or loaded_size != size
+            loaded_size
         end
 
+      one_size = loaded != nil or storage in in_memory or mode == "wal"
       :ok = NIF.execute_batch(src, "DELETE FROM t")
       for v <- values, do: {:ok, 1} = NIF.execute(src, "INSERT INTO t VALUES (?1)", [v])
+      answer = NIF.restore(conn, db_name, path)
 
-      case NIF.restore(conn, db_name, path) do
+      cond do
+        loaded != nil and read_only ->
+          assert {:error, {:read_only_database, %{code: 8}}} = answer
+
+        one_size and held != size ->
+          assert answer == page_size_mismatch(size, held)
+
+        true ->
+          assert :ok = answer
+      end
+
+      case answer do
         :ok ->
-          refute rejected
           assert Enum.map(values, &[&1]) == rows(conn, "SELECT v FROM #{db_name}.t")
           assert {:ok, 1} = NIF.execute(conn, "INSERT INTO #{db_name}.t VALUES (0)", [])
 
         {:error, _reason} ->
-          assert rejected
           assert [[0]] == rows(conn, "SELECT x FROM #{db_name}.kept")
       end
 
@@ -518,13 +592,18 @@ defmodule Xqlite.NIF.BackupTest do
     {src, path, page_size, image}
   end
 
-  defp restore_target(storage, db_name) do
+  defp page_size_mismatch(source, destination) do
+    sizes = %{source_page_size: source, destination_page_size: destination}
+    {:error, {:page_size_mismatch, sizes}}
+  end
+
+  defp restore_target(storage, db_name, journal) do
     {:ok, conn} = NIF.open(if db_name == "main", do: storage, else: ":memory:")
     if db_name != "main", do: {:ok, _} = NIF.execute(conn, "ATTACH ?1 AS other", [storage])
 
     :ok =
       NIF.execute_batch(conn, """
-      PRAGMA #{db_name}.synchronous = OFF; PRAGMA #{db_name}.journal_mode = DELETE;
+      PRAGMA #{db_name}.synchronous = OFF; PRAGMA #{db_name}.journal_mode = #{journal};
       DROP TABLE IF EXISTS #{db_name}.t; DROP TABLE IF EXISTS #{db_name}.kept;
       CREATE TABLE #{db_name}.kept (x); INSERT INTO #{db_name}.kept VALUES (0);
       """)

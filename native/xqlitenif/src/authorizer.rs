@@ -180,8 +180,10 @@ fn busy_timeout_action(pragma: Option<(&[u8], Option<&[u8]>)>) -> Option<BusyTim
 /// The PRAGMAs the image functions run on their target: `encoding` without a
 /// value and `writable_schema = RESET` in `deserialize`, and `page_count`
 /// without a value in `serialize`, by xqlite and again by `sqlite3_serialize`.
+/// A copy SQLite refused reads `page_size`.
 fn image_pragma(pragma: Option<(&[u8], Option<&[u8]>)>) -> bool {
     match pragma {
+        Some((name, None)) if name.eq_ignore_ascii_case(b"page_size") => true,
         Some((name, None)) => {
             name.eq_ignore_ascii_case(b"encoding") || name.eq_ignore_ascii_case(b"page_count")
         }

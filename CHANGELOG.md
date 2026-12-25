@@ -383,6 +383,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   there, as after a `deserialize/4` of the same database, and the call holds one more
   copy of the source in memory while it runs.
 
+- **A copy that SQLite refuses for a page size says so.** SQLite copies nothing over a
+  database that has content and is in memory, temporary or in WAL mode when the source has
+  another page size. `Xqlite.restore/3`, `Xqlite.backup/3` and
+  `Xqlite.backup_with_progress/4` returned
+  `{:error, {:read_only_database, %{code: 8, message: _}}}` for it, though nothing was
+  read-only. They now return
+  `{:error, {:page_size_mismatch, %{source_page_size: s, destination_page_size: d}}}`, both
+  sizes in bytes. A destination that is read-only still returns `:read_only_database`. The
+  documentation of `Xqlite.restore/3` and `Xqlite.backup/3` says how to copy such a
+  database.
+
 - **A progress tag comes back as the atom you gave.** A `:tag` of
   `Xqlite.register_progress_hook/3` that was not ASCII came back in the
   messages as another atom, and one longer than 255 bytes ended the whole VM.

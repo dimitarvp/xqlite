@@ -460,6 +460,8 @@ defmodule Xqlite do
           | {:no_such_table, String.t() | atom() | integer()}
           | {:non_finite, :nan | :negative_nan | :infinity | :negative_infinity}
           | {:not_a_plain_table, %{table: String.t(), type: Xqlite.Schema.Types.object_type()}}
+          | {:page_size_mismatch,
+             %{source_page_size: pos_integer(), destination_page_size: pos_integer()}}
           | {:parameters_unbound, %{expected: non_neg_integer()}}
           | {:pragma_not_applied, %{pragma: atom(), asked: term(), in_force: term()}}
           | {:read_only_database, %{code: integer(), message: String.t()}}
@@ -2653,7 +2655,9 @@ defmodule Xqlite do
   A destination SQLite cannot open, or a name it gives no file for — `""`,
   `":memory:"` or another in-memory name — answers
   `{:error, {:cannot_open_database, %{path: dest_path, code: code, message: message}}}` and
-  writes nothing.
+  writes nothing. A file in WAL mode whose page size is not the source's answers
+  `{:error, {:page_size_mismatch, %{source_page_size: s, destination_page_size: d}}}`: back up
+  to a new file, or take that one out of WAL mode first.
 
   A copy that answers an error leaves an existing destination as it was and
   a new one as an empty file, which `restore/3` rejects with `:no_pages`. A
@@ -2711,6 +2715,10 @@ defmodule Xqlite do
   Over a database that cannot use WAL, a WAL-mode source becomes a rollback-journal
   database: one `deserialize/4` loaded, or one opened with `nolock=1` or through a
   VFS without shared memory. The call then holds one more copy of the source in memory.
+  Over a database with content that is in memory, temporary or in WAL mode, a source of another
+  page size answers `{:error, {:page_size_mismatch, %{source_page_size: s,
+  destination_page_size: d}}}` and changes nothing. In memory, load the bytes of that file, once
+  checkpointed, with `deserialize/4`; take a database in WAL mode out of that mode first.
 
   A source with no pages, such as the empty file a failed `backup/3` leaves,
   answers `{:error, :no_pages}`, and a connection `open_readonly/1` or
@@ -3543,7 +3551,7 @@ defmodule Xqlite do
   `remaining` and `total` are `nil`; after one, they are the last copied
   step's counts. Returns `{:error, :operation_cancelled}` if any token
   signals before the destination is opened, which then creates no file, or
-  between steps. The destinations `backup/3` rejects are rejected here too,
+  between steps. The destinations `backup/3` rejects, also for a page size, are rejected here too,
   and a failed copy leaves what `backup/3` says.
 
   The `:db_name` option (default `"main"`) names the database to copy, as in

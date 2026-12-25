@@ -1946,8 +1946,8 @@ fn backup<'a>(
 ) -> Term<'a> {
     let result = connection::with_conn(&handle, |conn| {
         crate::schema::require_db_name(conn, &db_name)?;
-        let pages = crate::backup::ALL_PAGES;
-        crate::backup::backup_to(conn, &db_name, &dest_path, pages, &[], |_, _| ())
+        let (flags, pages) = (&handle.busy_flags, crate::backup::ALL_PAGES);
+        crate::backup::backup_to(conn, flags, &db_name, &dest_path, pages, &[], |_, _| ())
     });
     singular_ok_or_error_tuple(env, result)
 }
@@ -1961,7 +1961,8 @@ fn restore<'a>(
 ) -> Term<'a> {
     let result = connection::with_conn_mut(&handle, |conn| {
         crate::schema::require_db_name(conn, &db_name)?;
-        crate::backup::restore_from(conn, &db_name, &src_path, handle.read_only)
+        let flags = &handle.busy_flags;
+        crate::backup::restore_from(conn, flags, &db_name, &src_path, handle.read_only)
     });
     singular_ok_or_error_tuple(env, result)
 }
@@ -2004,6 +2005,7 @@ fn backup_with_progress(
         };
         crate::backup::backup_to(
             conn,
+            &handle.busy_flags,
             &db_name,
             &dest_path,
             pages_per_step,

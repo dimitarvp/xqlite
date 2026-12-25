@@ -453,6 +453,10 @@ pub(crate) enum XqliteError {
         extended_code: i32,
         message: String,
     },
+    PageSizeMismatch {
+        source: i32,
+        dest: i32,
+    },
     TooBig {
         // SQLITE_TOOBIG — SQLite met the connection's length limit while it
         // ran: a row, a record it was building, a concatenation or a column
@@ -716,6 +720,9 @@ impl Display for XqliteError {
                 message,
             } => {
                 write!(f, "Database is read-only: {message}")
+            }
+            XqliteError::PageSizeMismatch { source, dest } => {
+                write!(f, "Page size {source} cannot be copied over {dest}")
             }
             XqliteError::TooBig {
                 extended_code: _,
@@ -1059,6 +1066,12 @@ impl Encoder for XqliteError {
             } => {
                 let map = code_and_message(env, extended_code, message);
                 tagged_map(env, atoms::read_only_database(), map)
+            }
+            XqliteError::PageSizeMismatch { source, dest } => {
+                let map = map_new(env)
+                    .map_put(atoms::source_page_size(), source)
+                    .and_then(|map| map.map_put(atoms::destination_page_size(), dest));
+                tagged_map(env, atoms::page_size_mismatch(), map)
             }
             XqliteError::TooBig {
                 extended_code,

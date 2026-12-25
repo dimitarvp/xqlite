@@ -1,4 +1,5 @@
 use crate::atoms;
+use crate::busy_handler::BusySlotFlags;
 use crate::cancel::cancel_if_signalled;
 use crate::error::XqliteError;
 use rusqlite::backup::{Backup, StepResult};
@@ -18,6 +19,7 @@ pub(crate) const ALL_PAGES: c_int = -1;
 /// opened, so a signalled one creates no file, and between steps.
 pub(crate) fn backup_to(
     conn: &Connection,
+    busy_flags: &BusySlotFlags,
     db_name: &str,
     dest_path: &str,
     pages: c_int,
@@ -26,8 +28,8 @@ pub(crate) fn backup_to(
 ) -> Result<(), XqliteError> {
     cancel_if_signalled(tokens)?;
     let mut dst = open_file(conn, dest_path, OpenFlags::default())?;
-    let backup = Backup::new_with_names(conn, db_name, &mut dst, "main")?;
-    run(&backup, pages, tokens, on_step)
+    let steps = |backup: &Backup<'_, '_>| run(backup, pages, tokens, on_step);
+    copy_database((conn, db_name), (&mut dst, "main"), busy_flags, steps)
 }
 
 /// Copies the main database of the file at `src_path` over `db_name`. The file
@@ -38,6 +40,7 @@ pub(crate) fn backup_to(
 /// through `rollback_copy` where the connection could not open the result.
 pub(crate) fn restore_from(
     conn: &mut Connection,
+    busy_flags: &BusySlotFlags,
     db_name: &str,
     src_path: &str,
     read_only: bool,
@@ -64,8 +67,38 @@ pub(crate) fn restore_from(
         true => rollback_copy(src, pages)?,
         false => src,
     };
-    let restore = Backup::new_with_names(&src, "main", conn, db_name)?;
-    run(&restore, ALL_PAGES, &[], |_, _| ())
+    let steps = |backup: &Backup<'_, '_>| run(backup, ALL_PAGES, &[], |_, _| ());
+    copy_database((&src, "main"), (conn, db_name), busy_flags, steps)
+}
+
+fn copy_database(
+    (src, src_name): (&Connection, &str),
+    (dst, dst_name): (&mut Connection, &str),
+    flags: &BusySlotFlags,
+    run_steps: impl FnOnce(&Backup<'_, '_>) -> Result<(), XqliteError>,
+) -> Result<(), XqliteError> {
+    // SAFETY: the caller holds `dst`'s Mutex or opened it for this copy, so its handle is live.
+    let dst_handle = unsafe { dst.handle() };
+    let backup = Backup::new_with_names(src, src_name, dst, dst_name)?;
+    let copied = run_steps(&backup);
+    // SAFETY: as above: `backup` still borrows `dst`, and no other call runs on it.
+    let dst_state = unsafe { crate::schema::txn_state_of(dst_handle, dst_name) }?;
+    drop(backup);
+    let page_size = |conn: &Connection, name: &str| {
+        flags.own_read(|| conn.pragma_query_value(Some(name), "page_size", |row| row.get(0)))
+    };
+    match copied {
+        // SQLite judges the page sizes once it holds the write lock, which no read-only `dst` gives.
+        Err(XqliteError::ReadOnlyDatabase { extended_code, .. })
+            if extended_code == ffi::SQLITE_READONLY && dst_state == ffi::SQLITE_TXN_WRITE =>
+        {
+            match (page_size(src, src_name)?, page_size(dst, dst_name)?) {
+                (source, dest) if source == dest => copied,
+                (source, dest) => Err(XqliteError::PageSizeMismatch { source, dest }),
+            }
+        }
+        copied => copied,
+    }
 }
 
 /// Whether SQLite would answer `SQLITE_CANTOPEN` for `db_name` once its header
