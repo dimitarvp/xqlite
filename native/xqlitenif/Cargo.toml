@@ -28,6 +28,9 @@ rustler = { version = "0.39.0", default-features = false, features = ["nif_versi
 libc = "0.2"
 psm = "0.1.32"
 
+[target.'cfg(windows)'.dependencies]
+corosensei = { version = "0.3.4", default-features = false, features = ["default-stack"] }
+
 [features]
 default = ["nif_version_2_17"]
 nif_version_2_15 = ["rustler/nif_version_2_15"]

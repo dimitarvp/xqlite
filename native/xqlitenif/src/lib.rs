@@ -341,7 +341,6 @@ mod release;
 mod rollback_hook;
 mod schema;
 mod session;
-#[cfg_attr(windows, path = "stack_windows.rs")]
 mod stack;
 mod statement;
 mod stream;

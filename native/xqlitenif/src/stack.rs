@@ -1,27 +1,17 @@
 //! SQLite compiles SQL by recursion. The deepest SQL found within an open's limits takes
-//! 69 MB of stack, and a dirty I/O thread has 320 KB: each thread keeps a large one for it.
+//! 69 MB of stack, and a dirty I/O thread has 320 KB to 1 MB: each thread keeps a large one.
 
 use crate::error::XqliteError;
+use platform::{Stack, call_on_stack, map_stack};
 use std::cell::Cell;
-use std::ffi::c_void;
 use std::io::Error;
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::panic::resume_unwind;
+
+#[cfg_attr(windows, path = "stack_windows.rs")]
+#[cfg_attr(not(windows), path = "stack_unix.rs")]
+mod platform;
 
 const STACK_BYTES: usize = 256 * 1024 * 1024;
-
-struct Stack {
-    base: *mut c_void,
-    size: usize,
-    guard: usize,
-}
-
-impl Drop for Stack {
-    fn drop(&mut self) {
-        let mapping = self.base.wrapping_byte_sub(self.guard);
-        // SAFETY: the mapping `map_stack` made; a stack that carries a call is never dropped.
-        unsafe { libc::munmap(mapping, self.guard + self.size) };
-    }
-}
 
 enum Kept {
     Unmapped,
@@ -34,62 +24,22 @@ thread_local! {
 }
 
 pub(crate) fn on_large_stack<R>(call: impl FnOnce() -> R) -> Result<R, XqliteError> {
-    let stack = match KEPT.replace(Kept::Carrying) {
+    let mut stack = match KEPT.replace(Kept::Carrying) {
         Kept::Carrying => return Ok(call()),
         Kept::Free(stack) => stack,
         Kept::Unmapped => map_stack(STACK_BYTES).inspect_err(|_| KEPT.set(Kept::Unmapped))?,
     };
-    // SAFETY: `map_stack` made whole writable pages of the `size` bytes above `base`, `Carrying`
-    // keeps this thread's other calls off them, and `catch_unwind` ends every panic there.
-    let outcome = unsafe {
-        psm::on_stack(stack.base.cast(), stack.size, || {
-            catch_unwind(AssertUnwindSafe(call))
-        })
-    };
+    let outcome = call_on_stack(&mut stack, call);
     KEPT.set(Kept::Free(stack));
     Ok(outcome.unwrap_or_else(|panic| resume_unwind(panic)))
 }
 
-fn map_stack(byte_size: usize) -> Result<Stack, XqliteError> {
-    const GUARD_BYTES: usize = 1024 * 1024;
-    let refused = || {
-        let error = Error::last_os_error();
-        XqliteError::CannotAllocateStack {
-            byte_size,
-            os_code: error.raw_os_error().unwrap_or_default(),
-            message: error.to_string(),
-        }
-    };
-    let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE;
-    #[cfg(not(target_os = "macos"))]
-    let flags = flags | libc::MAP_STACK;
-    // SAFETY: sysconf reads no memory, and the system puts the mapping where nothing is.
-    let (size, guard, mapping) = unsafe {
-        let page = libc::sysconf(libc::_SC_PAGESIZE) as usize;
-        let size = byte_size.next_multiple_of(page);
-        let guard = GUARD_BYTES.next_multiple_of(page);
-        let whole = guard.saturating_add(size);
-        let mapping = libc::mmap(std::ptr::null_mut(), whole, libc::PROT_NONE, flags, -1, 0);
-        (size, guard, mapping)
-    };
-    if mapping == libc::MAP_FAILED {
-        return Err(refused());
+fn refused_stack(byte_size: usize, error: Error) -> XqliteError {
+    XqliteError::CannotAllocateStack {
+        byte_size,
+        os_code: error.raw_os_error().unwrap_or_default(),
+        message: error.to_string(),
     }
-    let stack = Stack {
-        base: mapping.wrapping_byte_add(guard),
-        size,
-        guard,
-    };
-    // SAFETY: the range lies inside the mapping above, which nothing uses yet.
-    unsafe {
-        if libc::mprotect(stack.base, size, libc::PROT_READ | libc::PROT_WRITE) != 0 {
-            return Err(refused());
-        }
-        // Without this some kernels back the first touch with a page of 2 MB.
-        #[cfg(target_os = "linux")]
-        libc::madvise(stack.base, size, libc::MADV_NOHUGEPAGE);
-    }
-    Ok(stack)
 }
 
 #[cfg(test)]
@@ -99,6 +49,10 @@ mod tests {
     use std::panic::catch_unwind;
 
     const LEVELS_OF_64_MB: u64 = 64 * 1024;
+    #[cfg(windows)]
+    const PAST_THE_ADDRESS_SPACE: i32 = 87;
+    #[cfg(not(windows))]
+    const PAST_THE_ADDRESS_SPACE: i32 = libc::ENOMEM;
 
     /// Takes at least 1 KB of stack a level, and answers `levels` if every frame kept its own.
     #[inline(never)]
@@ -152,12 +106,14 @@ mod tests {
         let Ok((outer, Ok(inner))) = both else {
             panic!("a call was refused its stack")
         };
-        let Kept::Free(stack) = KEPT.replace(Kept::Unmapped) else {
+        let Kept::Free(mut stack) = KEPT.replace(Kept::Unmapped) else {
             panic!("no stack was kept")
         };
-        let kept = stack.base.addr()..stack.base.addr() + stack.size;
-        assert!(kept.contains(&outer));
-        assert!(kept.contains(&inner));
+        let top = call_on_stack(&mut stack, address).expect("an address");
+        let on_kept_stack = |place: usize| place.abs_diff(top) < 16 * 1024;
+        assert!(on_kept_stack(outer));
+        assert!(on_kept_stack(inner));
+        assert!(!on_kept_stack(address()));
     }
 
     #[test]
@@ -167,7 +123,7 @@ mod tests {
             map_stack(NO_SYSTEM_GRANTS),
             Err(XqliteError::CannotAllocateStack {
                 byte_size: NO_SYSTEM_GRANTS,
-                os_code: libc::ENOMEM,
+                os_code: PAST_THE_ADDRESS_SPACE,
                 message: _,
             })
         ));
