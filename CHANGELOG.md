@@ -107,6 +107,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table. Create the view, trigger, index or table again with single quotes; the Gotchas
   guide lists the steps.
 
+- **Breaking: every connection opens with `trusted_schema` off.** The bundled SQLite is
+  now built with `SQLITE_TRUSTED_SCHEMA=0`. SQLite then refuses some functions in the
+  schema a database stores: in a view, a trigger, a `CHECK`, a default, a generated column
+  or an index. It refuses each function and each virtual table that is not marked as safe
+  for that use. The same function in the SQL you send still works, and SQLite does not apply
+  the setting to `TEMP` views and `TEMP` triggers. Before, a view in a database file could
+  end the VM: one that calls `rtreecheck()` on itself.
+
+  A statement that reaches such a function returns
+  `{:error, {:sqlite_failure, %{code: 1, extended_code: 1, message: message}}}`, with a
+  message such as `unsafe use of bm25()`. You are affected if your stored schema uses:
+  - a function of an extension you load, unless the extension marks it as safe;
+  - the `MATCH` operator of a full-text table, or `bm25`, `highlight`, `snippet`, `offsets`
+    or `matchinfo`, in a view or a trigger. For an FTS5 table, `FROM docs('word')` in place
+    of `WHERE docs MATCH 'word'` works. Triggers that only keep a full-text table in step
+    work as before;
+  - a PRAGMA function such as `pragma_table_info`, or an `fts5vocab` table, in a view or a
+    trigger.
+
+  A `CREATE VIEW`, a `CREATE TRIGGER` and a default with such a function return `:ok`, and
+  the error comes at the first use. A `CHECK`, a generated column and an index with one
+  return the error when you create them. If a database holds one of these three from before,
+  SQLite can refuse its whole schema with code 11, a malformed schema: an `ATTACH` does, and
+  `Xqlite.open/2` returns `{:error, {:cannot_execute_pragma, %{code: 11}}}` for a `CHECK`
+  with a built-in function.
+
+  If you trust the schema, turn the setting on for a connection in one of two ways:
+  - the new option `trusted_schema: true` of `Xqlite.open/2` and `Xqlite.open_in_memory/1`.
+    It is set before SQLite reads the file's schema;
+  - `Xqlite.Pragma.put(conn, :trusted_schema, true)`, also for the functions that open
+    without options, such as `Xqlite.open_readonly/1`.
+
 - **Breaking: `:unsupported_atom` names the parameter.** An atom other than `nil`,
   `true` and `false` in a parameter list returned `{:unsupported_atom, "active"}`. It
   now returns `{:unsupported_atom, %{position: n, atom: :active}}`, `n` being the

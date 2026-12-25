@@ -192,28 +192,33 @@ The authorizer restricts *what* untrusted SQL
 may do; it is not a substitute for parameterizing *values* — use both. See
 [SQLite — Compile-time Authorization](https://www.sqlite.org/c3ref/set_authorizer.html).
 
-## A schema you did not write: turn `trusted_schema` off
+## A schema you did not write: `trusted_schema` is off
 
-A database file carries its views, triggers, `CHECK` constraints and defaults, and
-SQLite runs them when your statements touch them. By default it lets them call almost
-any SQL function. One built-in function is enough to end the VM from there: a view that calls
-`rtreecheck()` on itself, described under Limits in
-[Known limitations](known_limitations.md#limits). On a connection that opens a file, or
-runs schema statements, that you did not write:
+A database file carries its views, triggers, `CHECK` constraints, defaults, generated
+columns and indexes, and SQLite runs them when your statements touch them. Every
+connection xqlite opens has SQLite's setting `trusted_schema` off. SQLite then refuses, in
+those places, every function and virtual table that is not marked as safe for use there,
+and a statement that reaches one answers
+`{:error, {:sqlite_failure, %{code: 1, extended_code: 1, message: _}}}`. One built-in
+function shows why: a view that calls `rtreecheck()` on itself ends the VM when SQLite
+runs it, as [Known limitations](known_limitations.md#limits) describes. The functions of
+an extension you load are refused too, unless the extension marks them as safe.
+
+SQLite itself keeps the setting on for old schemas and
+[encourages every application to turn it off](https://www.sqlite.org/pragma.html#pragma_trusted_schema).
+
+A connection that turns the setting on trusts every schema it opens: that of its own file,
+and that of each database it attaches, restores or deserializes later. Turn it on only
+where you know who wrote all of them:
 
 ```elixir
-{:ok, conn} = Xqlite.open(path)
-:ok = Xqlite.Pragma.put(conn, :trusted_schema, false)
+{:ok, conn} = Xqlite.open(path, trusted_schema: true)
 ```
 
-SQLite then refuses, in those places, every function and virtual table that its authors
-have not audited for use there, and a statement that reaches one answers
-`{:error, {:sqlite_failure, %{code: 1, extended_code: 1, message: _}}}`. The functions
-of an extension you load are refused there too, unless the extension marks them as safe.
-The setting belongs to the connection and is not stored in the file, so set it after
-every open. SQLite keeps it on for old schemas and
-[encourages every application to turn it off](https://www.sqlite.org/pragma.html#pragma_trusted_schema);
-xqlite opens a connection with SQLite's default.
+The setting protects you from a file you did not write, not from SQL you did not write.
+Such SQL can turn it on with `PRAGMA trusted_schema = 1`, and SQLite does not apply it to
+`TEMP` views and `TEMP` triggers. For that SQL, use the authorizer; Known limitations has
+the list to deny.
 
 ## SQL injection: always parameterize
 

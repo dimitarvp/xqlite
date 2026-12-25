@@ -46,6 +46,12 @@ defmodule Xqlite do
                         doc:
                           "Enable foreign key constraint enforcement. SQLite's own default is OFF; the bundled build starts every connection with it ON."
                       ],
+                      trusted_schema: [
+                        type: :boolean,
+                        default: false,
+                        doc:
+                          "Let a stored schema call functions not marked as safe there. SQLite's own default is ON; the bundled build starts every connection with it OFF. Turn it on only for a schema you trust; see \"A stored schema's functions\" above."
+                      ],
                       synchronous: [
                         type: {:in, [:off, :normal, :full, :extra]},
                         default: :normal,
@@ -89,6 +95,7 @@ defmodule Xqlite do
 
   @pragma_order [
     :busy_timeout,
+    :trusted_schema,
     :auto_vacuum,
     :journal_mode,
     :foreign_keys,
@@ -608,6 +615,15 @@ defmodule Xqlite do
   A file whose stored schema is past one, such as a `CHECK` of 300 conditions, answers
   `{:error, {:cannot_execute_pragma, %{code: 11}}}` until the option `:limits` raises it.
   The Known limitations guide says what each limit rejects and what raising one risks.
+
+  ## A stored schema's functions
+
+  Every connection opens with SQLite's `trusted_schema` setting off. SQLite then refuses, in
+  views, triggers, `CHECK`s, defaults, generated columns and indexes, each function not marked
+  as safe there. The full-text `MATCH` is one, and an extension's functions are unless it marks
+  them. A statement that reaches one answers `{:error, {:sqlite_failure, %{code: 1}}}`. A file
+  whose `CHECK` calls such a built-in function answers `{:error, {:cannot_execute_pragma,
+  %{code: 11}}}`. The option `:trusted_schema` turns the setting on.
 
   ## Options
 

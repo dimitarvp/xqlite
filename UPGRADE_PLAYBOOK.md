@@ -50,6 +50,10 @@ here is optional on a bump that changes the bundled SQLite version.
    - `ENABLE_MATH_FUNCTIONS` present (set in the same place; `sqrt`,
      `power` and the rest of SQLite's math list.
      `test/math_functions_law_test.exs` fails without it).
+   - `SQLITE_TRUSTED_SCHEMA=0` in force (set in the same place).
+     `PRAGMA compile_options` does not list it: read
+     `PRAGMA trusted_schema` on a new connection, which answers 0.
+     `test/nif/trusted_schema_test.exs` fails without it.
    - The four limits in `limits.rs:set_opening` still fit the stack of
      256 MB (`stack.rs:STACK_BYTES`). With SQLite 3.55.0 the deepest
      statement found within them takes 69 MB. A new SQLite, or a new

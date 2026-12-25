@@ -233,6 +233,49 @@ SQLite's own page calls the fallback a misfeature and recommends the flag:
 order to disable the double-quoted string literal misfeature by default."* See
 [SQLite — Quirks, Caveats, and Gotchas](https://www.sqlite.org/quirks.html#dblquote).
 
+### `unsafe use of …`: a view or a trigger cannot call every function
+
+A function that works in your own SQL can be refused in a view or a trigger. Here
+`my_slug` is a function of an extension the connection has loaded:
+
+```elixir
+:ok = Xqlite.execute_batch(conn, "CREATE VIEW slugs AS SELECT my_slug(title) AS slug FROM posts")
+
+Xqlite.query(conn, "SELECT my_slug(title) FROM posts")
+#=> {:ok, %Xqlite.Result{...}}
+
+Xqlite.query(conn, "SELECT slug FROM slugs")
+#=> {:error, {:sqlite_failure, %{code: 1, extended_code: 1, message: "unsafe use of my_slug()"}}}
+```
+
+Every xqlite connection opens with SQLite's setting `trusted_schema` off. SQLite then lets
+the stored schema call only functions that are marked as safe for that. Refused in a view
+and in a trigger are:
+
+- the functions of an extension, unless the extension marks them as safe;
+- the full-text operator `MATCH`, and `bm25`, `highlight`, `snippet`, `offsets` and
+  `matchinfo`. The message for the first is `unsafe use of MATCH()`;
+- PRAGMA functions such as `pragma_table_info`, and `fts5vocab` tables. The message is
+  `unsafe use of virtual table "pragma_table_info"`.
+
+An extension's function is refused in a `CHECK`, a default, a generated column and an
+index too. A default fails at the `INSERT` that uses it; the other three fail when you
+create them. If a database holds such a `CHECK` or index from before, a write to that table
+fails, and so do `VACUUM` and `ALTER TABLE` on every table.
+
+What to do:
+
+- If you wrote the schema, or trust whoever did, turn the setting on when you open:
+  `Xqlite.open(path, trusted_schema: true)`. On a connection that is open,
+  `Xqlite.Pragma.put(conn, :trusted_schema, true)` does the same. Such a connection trusts
+  every schema it opens; the [Security](security.md) guide says what that means.
+- For an FTS5 table named `docs`, write `FROM docs('word')` or `WHERE docs = 'word'` in the
+  view or trigger, instead of `WHERE docs MATCH 'word'`. Both work with the setting off.
+- If the extension is yours and the function is safe for anyone to call, register it with
+  the flag [`SQLITE_INNOCUOUS`](https://www.sqlite.org/c3ref/c_deterministic.html).
+- Create the view or trigger as `TEMP`. SQLite does not apply the setting to those, and
+  they last as long as the connection.
+
 ## Streaming
 
 ### A stream row is a map: alias columns that share a name

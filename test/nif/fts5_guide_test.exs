@@ -11,10 +11,10 @@ defmodule Xqlite.NIF.Fts5GuideTest do
   `Repo` belong to the Ecto adapter and cannot run here; their count is
   asserted, so a second unrunnable block cannot slip in unnoticed.
 
-  Beside that, three tests pin guide claims that live in prose rather
+  Beside that, four tests pin guide claims that live in prose rather
   than in a fence: the match language, the operational commands, the
-  tokenizer options, and what SQLite does with `STRICT` and column
-  constraints on an FTS5 table.
+  tokenizer options, what SQLite does with `STRICT` and column
+  constraints on an FTS5 table, and which searches a view can hold.
   """
   use ExUnit.Case, async: true
 
@@ -103,6 +103,25 @@ defmodule Xqlite.NIF.Fts5GuideTest do
                  conn,
                  "CREATE VIRTUAL TABLE t_tri USING fts5(x, tokenize = 'trigram');"
                )
+    end
+
+    test "a view holds a search without MATCH, and one with it once trusted_schema is on",
+         %{conn: conn} do
+      :ok =
+        NIF.execute_batch(conn, """
+        CREATE VIRTUAL TABLE docs USING fts5(body);
+        INSERT INTO docs VALUES ('one word');
+        CREATE VIEW with_match AS SELECT body FROM docs WHERE docs MATCH 'word';
+        CREATE VIEW without_match AS SELECT body FROM docs('word');
+        """)
+
+      with_match = fn -> NIF.query(conn, "SELECT * FROM with_match", []) end
+      without_match = NIF.query(conn, "SELECT * FROM without_match", [])
+
+      assert {:error, {:sqlite_failure, %{code: 1, extended_code: 1}}} = with_match.()
+      assert {:ok, %{rows: [["one word"]]}} = without_match
+      assert :ok = Xqlite.Pragma.put(conn, :trusted_schema, true)
+      assert {:ok, %{rows: [["one word"]]}} = with_match.()
     end
 
     test "an FTS5 table takes neither STRICT nor a column constraint", %{conn: conn} do

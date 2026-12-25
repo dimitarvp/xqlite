@@ -37,6 +37,12 @@ Elixir-side opt-in and SQLite's own flag):
 Re-disabling after loading is good hygiene: `load_extension` is a
 per-connection capability you rarely want left open.
 
+If a view, trigger, `CHECK` or index of your database calls a SpatiaLite
+function that SpatiaLite does not mark as safe for stored schemas, SQLite
+answers `unsafe use of ...`, because xqlite opens every connection with
+`trusted_schema` off; `Xqlite.open("geo.db", trusted_schema: true)` turns
+it on. We have not run SpatiaLite with the setting off.
+
 First use of a database needs the metadata tables (one-time, slow —
 it creates the spatial reference systems catalog):
 

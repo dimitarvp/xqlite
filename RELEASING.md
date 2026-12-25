@@ -164,9 +164,10 @@ dependent projects' task lists. `native/xqlitenif/.cargo` is on that list
 and load-bearing: it carries the `LIBSQLITE3_FLAGS` that turn on
 `SQLITE_ENABLE_STMT_SCANSTATUS`, without which a user's source build has
 no working `explain_analyze`, set `SQLITE_DQS=0`, without which it
-reads a mistyped double-quoted name as a text, and turn on
-`SQLITE_ENABLE_MATH_FUNCTIONS`, without which it has no `sqrt`. Account
-setup bites once per machine:
+reads a mistyped double-quoted name as a text, turn on
+`SQLITE_ENABLE_MATH_FUNCTIONS`, without which it has no `sqrt`, and set
+`SQLITE_TRUSTED_SCHEMA=0`, without which a view in a database file can end
+the VM. Account setup bites once per machine:
 
 - Hex 2.5 and newer authenticate through `mix hex.user auth`, an OAuth
   device flow. Without TOTP two-factor on the hex.pm account the token

@@ -28,7 +28,7 @@ defmodule Xqlite.OptionListLawTest do
           backup_with_progress: [:cancel_tokens, :db_name, :pages_per_step, :tag],
           open_in_memory:
             ~w(auto_vacuum busy_timeout cache_size foreign_keys journal_mode limits mmap_size
-               synchronous temp_store wal_autocheckpoint)a,
+               synchronous temp_store trusted_schema wal_autocheckpoint)a,
           set_busy_policy: [:max_elapsed_ms, :max_retries, :sleep_ms],
           register_busy_observer: [:tag],
           register_commit_hook: [:tag],
@@ -83,6 +83,7 @@ defmodule Xqlite.OptionListLawTest do
     {:deserialize, :read_only, "yes"},
     {:open_in_memory, :limits, :expr_depth},
     {:open_in_memory, :limits, [expr_depth: "400"]},
+    {:open_in_memory, :trusted_schema, "on"},
     {:backup_with_progress, :db_name, 1},
     {:backup_with_progress, :tag, "x"},
     {:register_busy_observer, :tag, "x"},

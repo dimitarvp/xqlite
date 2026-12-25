@@ -121,6 +121,23 @@ the row under its new text, a delete takes it out of the index.
   )
 ```
 
+## In a view or a trigger
+
+Every xqlite connection opens with SQLite's setting `trusted_schema` off, and SQLite then
+refuses most full-text queries that are stored in a view or a trigger. The same queries
+work in the SQL you send. A statement that reaches a refused one answers
+`{:error, {:sqlite_failure, %{code: 1, extended_code: 1, message: _}}}`.
+
+- Refused: `WHERE articles_fts MATCH 'beam'`, and the functions `bm25()`, `highlight()` and
+  `snippet()`. For a table of the older module FTS4, also `offsets()` and `matchinfo()`.
+- Refused: a read of an `fts5vocab` table.
+- Works: `FROM articles_fts('beam')`, the FTS5 way to write the same search without `MATCH`.
+- Works: triggers that keep the index in step with its table, like the three above.
+
+`Xqlite.open(path, trusted_schema: true)` turns all of it on, and the connection then trusts
+every schema it opens: see
+[the Security guide](security.md#a-schema-you-did-not-write-trusted_schema-is-off).
+
 ## Through the Ecto adapter
 
 Everything above is plain SQL, so with

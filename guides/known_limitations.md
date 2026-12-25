@@ -413,28 +413,34 @@ inside, write it again once the transaction has ended.
   only as far as your own SQL needs, leave `:parser_depth` alone, and raise neither on a
   connection that runs SQL or opens files you did not write.
 
-- **A view that calls `rtreecheck()` on itself ends the VM.** `rtreecheck` is SQLite's
-  check of an R-Tree table, and it reads the table it is given with a statement of its
-  own. Give it a view of three or more columns whose own `SELECT` calls `rtreecheck` on
-  that view, or two such views that name each other, and SQLite calls itself without an
-  end. The stack is used up at any size, and no error comes back. `CREATE VIEW` works;
-  the first read of the view ends the VM. No limit counts this kind of nesting. Nobody
-  writes such a view by accident, so it matters on a connection that runs SQL or opens
-  files you did not write. Turn `trusted_schema` off there:
+- **A view that calls `rtreecheck()` on itself ends the VM if SQLite runs it. By default
+  xqlite refuses every such view but a `TEMP` one.** `rtreecheck` is SQLite's check of an
+  R-Tree table, and it reads the table it is given with a statement of its own. Give it a
+  view of three or more columns whose own `SELECT` calls `rtreecheck` on that view, or two
+  such views that name each other, and SQLite calls itself without an end. The stack is
+  used up at any size, and no error comes back. No limit counts this kind of nesting.
+
+  Every connection opens with SQLite's setting `trusted_schema` off. `CREATE VIEW` works
+  then, and a read of the view answers `{:error, {:sqlite_failure, %{code: 1,
+  extended_code: 1, message: _}}}`. So a view stored in a database file cannot do this.
+  Two things bring it back:
+
+  - The setting turned on, by the option `trusted_schema: true`, by `Xqlite.Pragma.put/3`,
+    or by SQL that runs `PRAGMA trusted_schema = 1`.
+  - A `TEMP` view. SQLite does not apply the setting to the views and triggers of a
+    connection's own temporary database. No file holds them, but SQL that runs on the
+    connection can create one.
+
+  Nobody writes such a view by accident. So if a connection runs SQL you did not write,
+  deny the statements that lead there:
 
   ```elixir
-  :ok = Xqlite.Pragma.put(conn, :trusted_schema, false)
+  :ok = Xqlite.set_authorizer(conn, [:pragma, :create_view, :create_temp_view])
   ```
 
-  The read then answers `{:error, {:sqlite_failure, %{code: 1, extended_code: 1,
-  message: _}}}`. With the setting off, SQLite refuses inside views, triggers, `CHECK`
-  constraints, defaults, generated columns and indexes every function and virtual table
-  that its authors have not audited for use there. `rtreecheck` is one of them, and so
-  are the functions of an extension you load, unless the extension marks them as safe.
-  SQLite keeps the setting on for old schemas and
-  [encourages every application to turn it off](https://www.sqlite.org/pragma.html#pragma_trusted_schema).
-  xqlite opens a connection with SQLite's default. The setting belongs to the connection
-  and is not stored in the file, so set it after every open.
+  `:create_view` is in the list because `CREATE VIEW temp.v` counts as one. A deny of
+  `:pragma` stops more than that PRAGMA; the
+  [Security guide](security.md#restricting-untrusted-sql-the-authorizer) says what.
 
 - **A database file with a deeper stored definition needs the option `:limits`.** SQLite
   reads the definitions in a file under the same limits. One `CHECK` of 200 conditions, or

@@ -126,10 +126,12 @@ Pointers), updated whenever an arm is added or removed.
   bundled build always passes `-DSQLITE_ENABLE_API_ARMOR`, turning C-API
   misuse into `SQLITE_MISUSE` instead of a crash beneath our raw
   pointers, and a system build may lack it. Never add a flag disabling
-  it; `.cargo/config.toml` adds three: `SQLITE_ENABLE_STMT_SCANSTATUS`,
+  it; `.cargo/config.toml` adds four: `SQLITE_ENABLE_STMT_SCANSTATUS`,
   which `explain_analyze` reads, `SQLITE_DQS=0`, which makes a double-quoted
-  name that is no column an error instead of a text, and
-  `SQLITE_ENABLE_MATH_FUNCTIONS`, which compiles in SQLite's math functions.
+  name that is no column an error instead of a text,
+  `SQLITE_ENABLE_MATH_FUNCTIONS`, which compiles in SQLite's math functions,
+  and `SQLITE_TRUSTED_SCHEMA=0`, which opens every connection with
+  `trusted_schema` off.
 - The Rust `Mutex<Connection>` and rusqlite's `SQLITE_OPEN_NO_MUTEX` are
   complementary: `Connection` is `!Sync` so the Mutex is required anyway,
   and dropping SQLite's own mutex is safe because it serializes calls.

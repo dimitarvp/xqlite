@@ -51,6 +51,17 @@ defmodule Xqlite.NIF.LoadExtensionTest do
                NIF.query(conn, "SELECT xqlite_test_ext()", [])
     end
 
+    test "a view calls its function only with trusted_schema on", %{conn: conn} do
+      :ok = NIF.enable_load_extension(conn, true)
+      assert :ok = NIF.load_extension(conn, test_extension_path(), nil)
+      :ok = NIF.enable_load_extension(conn, false)
+      assert :ok = NIF.execute_batch(conn, "CREATE VIEW v AS SELECT xqlite_test_ext()")
+
+      assert {:error, {:sqlite_failure, %{code: 1}}} = NIF.query(conn, "SELECT * FROM v", [])
+      assert :ok = Xqlite.Pragma.put(conn, :trusted_schema, true)
+      assert {:ok, %{rows: [["xqlite_ext_ok"]]}} = NIF.query(conn, "SELECT * FROM v", [])
+    end
+
     test "load extension with explicit entry point", %{conn: conn} do
       :ok = NIF.enable_load_extension(conn, true)
 
