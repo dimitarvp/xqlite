@@ -561,18 +561,27 @@ pub(crate) fn databases(conn: &Connection) -> Result<Vec<DatabaseInfo>, XqliteEr
 /// before its first use and ASCII case is folded. No SQL runs, so no authorizer
 /// can deny it. `""` is rejected first, because SQLite reads it as every
 /// database.
-pub(crate) fn require_db_name(conn: &Connection, name: &str) -> Result<c_int, XqliteError> {
+///
+/// # Safety
+/// The caller holds the Mutex of the connection whose live handle `db` is.
+pub(crate) unsafe fn txn_state_of(
+    db: *mut ffi::sqlite3,
+    name: &str,
+) -> Result<c_int, XqliteError> {
     if name.is_empty() {
         return Err(XqliteError::InvalidDbName(name.to_string()));
     }
     let c_name = CString::new(name).map_err(|_| XqliteError::NulErrorInString)?;
-    // SAFETY: the caller holds the connection Mutex for the whole call, so
-    // `handle()` is the live `sqlite3*` and no other thread is inside a call on
-    // it; `c_name` is NUL-terminated and outlives the call.
-    match unsafe { ffi::sqlite3_txn_state(conn.handle(), c_name.as_ptr()) } {
+    // SAFETY: the fn contract; `c_name` is NUL-terminated and outlives the call.
+    match unsafe { ffi::sqlite3_txn_state(db, c_name.as_ptr()) } {
         state if state < 0 => Err(XqliteError::NoSuchDatabase(name.to_string())),
         state => Ok(state),
     }
+}
+
+pub(crate) fn require_db_name(conn: &Connection, name: &str) -> Result<c_int, XqliteError> {
+    // SAFETY: the caller holds the connection Mutex for the whole call.
+    unsafe { txn_state_of(conn.handle(), name) }
 }
 
 pub(crate) fn list_objects(

@@ -7,7 +7,8 @@ if :os.type() == {:unix, :linux} do
     limit on the writable memory of the OS process makes the system refuse it.
     The limit holds for the whole process, so this file sets it for itself alone
     and leaves the virtual machine 100 MB below it. A thread that has a stack keeps
-    it, so endless queries hold those threads while the limit is in force.
+    it, so many processes make each call at once: more threads run it than the few
+    that had their stack before the limit.
     """
 
     use ExUnit.Case, async: true
@@ -16,89 +17,141 @@ if :os.type() == {:unix, :linux} do
 
     @stack_bytes 268_435_456
     @room 100_000_000
-    @endless "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT sum(i) FROM n"
+    @missing "/no/such/folder/a.db"
+    @fill """
+    CREATE TABLE t (n INTEGER PRIMARY KEY, x);
+    INSERT INTO t VALUES (10, 'a'), (11, 'a');
+    INSERT INTO t VALUES (12, 'a'), (13, 'a'), (14, 'a');
+    BEGIN IMMEDIATE
+    """
 
-    test "a refused stack is an error, a release needs none, and the next call asks again" do
-      path = tmp_db_path("refused_stack")
-      assert {:ok, closed} = XqliteNIF.open_in_memory(":memory:")
-      assert {:ok, conn} = XqliteNIF.open_in_memory(":memory:")
-
-      assert :ok =
-               XqliteNIF.execute_batch(conn, "CREATE TABLE t (x); INSERT INTO t VALUES ('a')")
-
-      assert {:ok, stmt} = XqliteNIF.stmt_prepare(conn, "SELECT x FROM t")
-      assert {:ok, stream} = XqliteNIF.stream_open(conn, "SELECT x FROM t", [])
-      assert {:ok, blob} = XqliteNIF.blob_open(conn, "main", "t", "x", 1, true)
-      assert {:ok, session} = XqliteNIF.session_new(conn)
-
-      assert {:ok, token} = XqliteNIF.create_cancel_token()
-      held = hold_every_stack(token, [])
+    test "a refused stack is an error, a release, a reset or a counter needs none, and the next call asks again" do
+      callers = for _ <- 1..(4 * :erlang.system_info(:dirty_io_schedulers)), do: caller()
+      mapped = large_mappings()
       limit_writable_memory(status_bytes("VmData") + @room)
-      mapped = status_bytes("VmSize")
 
-      for {call, args} <- [
-            open: [path],
-            open_readonly: [path],
-            open_in_memory: [":memory:"],
-            open_in_memory_readonly: [":memory:"],
-            open_temporary: [],
-            query: [conn, "SELECT 1", []],
-            restore: [conn, "main", path],
-            stmt_step: [stmt],
-            stream_fetch: [stream, 1],
-            blob_size: [blob],
-            session_is_empty: [session],
-            session_changeset: [session]
-          ],
-          _ <- 1..5 do
-        assert {:error, {:cannot_allocate_stack, details}} = apply(XqliteNIF, call, args)
-        assert %{byte_size: @stack_bytes, os_code: 12, message: message} = details
-        assert is_binary(message)
-        assert map_size(details) == 3
-      end
+      not_refused =
+        for {call, args, own?} <- [
+              {:open, [:path], &match?({:ok, _}, &1)},
+              {:open_readonly, [@missing], &match?({:error, {:cannot_open_database, _}}, &1)},
+              {:open_in_memory, [":memory:"], &match?({:ok, _}, &1)},
+              {:open_in_memory_readonly, [":memory:"], &match?({:ok, _}, &1)},
+              {:open_temporary, [], &match?({:ok, _}, &1)},
+              {:query, [:conn, "SELECT 1", []], &match?({:ok, %{rows: [[1]]}}, &1)},
+              {:restore, [:conn, "main", @missing],
+               &match?({:error, {:cannot_open_database, _}}, &1)},
+              {:stmt_step, [:stmt], &(&1 == :done or match?({:row, [_]}, &1))},
+              {:stream_fetch, [:stream, 1],
+               &(&1 == :done or match?({:ok, %{rows: [[_]]}}, &1))},
+              {:blob_size, [:blob], &(&1 == {:ok, 1})},
+              {:session_is_empty, [:session], &(&1 == {:ok, true})},
+              {:session_changeset, [:session], &(&1 == {:ok, ""})}
+            ],
+            caller <- until_refused(callers, call, args, own?),
+            do: {call, caller.path}
 
-      assert status_bytes("VmSize") - mapped < @stack_bytes
-      refute File.exists?(path)
-      assert :ok = XqliteNIF.stmt_finalize(stmt)
-      assert :ok = XqliteNIF.stream_close(stream)
-      assert :ok = XqliteNIF.blob_close(blob)
-      assert :ok = XqliteNIF.session_delete(session)
-      assert :ok = XqliteNIF.close(closed)
+      opened = for {:open, path} <- not_refused, do: path
+      assert for(%{path: path} <- callers, File.exists?(path), do: path) -- opened == []
 
+      assert [] ==
+               wrong_answers(callers, [
+                 {:changes, [:conn], {:ok, 3}},
+                 {:total_changes, [:conn], {:ok, 5}},
+                 {:last_insert_rowid, [:conn], {:ok, 14}},
+                 {:autocommit, [:conn], {:ok, false}},
+                 {:txn_state, [:conn, "main"], {:ok, :write}},
+                 {:txn_state, [:conn, :all], {:ok, :write}},
+                 {:stmt_reset, [:stmt], :ok},
+                 {:stmt_finalize, [:ended], :ok},
+                 {:stream_close, [:stream], :ok},
+                 {:blob_close, [:blob], :ok},
+                 {:session_delete, [:session], :ok},
+                 {:close, [:closed], :ok}
+               ])
+
+      assert large_mappings() == mapped
       limit_writable_memory("unlimited")
-      assert {:error, :statement_finalized} = XqliteNIF.stmt_step(stmt)
-      assert :done = XqliteNIF.stream_fetch(stream, 1)
-      assert {:error, :blob_closed} = XqliteNIF.blob_size(blob)
-      assert {:error, :connection_closed} = XqliteNIF.session_is_empty(session)
-      assert {:error, :connection_closed} = XqliteNIF.query(closed, "SELECT 1", [])
-      assert {:ok, %{rows: [[1]]}} = XqliteNIF.query(conn, "SELECT 1", [])
-      assert :ok = XqliteNIF.close(conn)
 
-      assert :ok = XqliteNIF.cancel_operation(token)
-      for query <- held, do: assert({:error, :operation_cancelled} = Task.await(query, 30_000))
+      assert [] ==
+               wrong_answers(callers, [
+                 {:stmt_multi_step, [:stmt, 9],
+                  {:ok, %{rows: [[10], [11], [12], [13], [14]], done: true}}},
+                 {:stmt_step, [:ended], {:error, :statement_finalized}},
+                 {:stream_fetch, [:stream, 1], :done},
+                 {:blob_size, [:blob], {:error, :blob_closed}},
+                 {:session_is_empty, [:session], {:error, :connection_closed}},
+                 {:query, [:closed, "SELECT 1", []], {:error, :connection_closed}},
+                 {:close, [:conn], :ok},
+                 {:stmt_reset, [:stmt], {:error, :connection_closed}}
+               ])
     end
 
-    defp hold_every_stack(token, held) do
-      if length(held) == stacks() do
-        held
-      else
-        tag = :"held_#{length(held)}"
-        assert {:ok, conn} = XqliteNIF.open_in_memory(":memory:")
-        assert {:ok, _hook} = XqliteNIF.register_progress_hook(conn, self(), 1_000_000, tag)
-        query = Task.async(fn -> XqliteNIF.query_cancellable(conn, @endless, [], [token]) end)
-        assert_receive {:xqlite_progress, %{tag: ^tag}}, 30_000
-        hold_every_stack(token, [query | held])
+    defp caller do
+      assert {:ok, conn} = XqliteNIF.open_in_memory(":memory:")
+      assert {:ok, closed} = XqliteNIF.open_in_memory(":memory:")
+      assert :ok = XqliteNIF.execute_batch(conn, @fill)
+      assert {:ok, stmt} = XqliteNIF.stmt_prepare(conn, "SELECT n FROM t ORDER BY n")
+      assert {:row, [10]} = XqliteNIF.stmt_step(stmt)
+      assert {:ok, ended} = XqliteNIF.stmt_prepare(conn, "SELECT n FROM t")
+      assert {:ok, stream} = XqliteNIF.stream_open(conn, "SELECT n FROM t", [])
+      assert {:ok, blob} = XqliteNIF.blob_open(conn, "main", "t", "x", 10, true)
+      assert {:ok, session} = XqliteNIF.session_new(conn)
+      handles = %{stmt: stmt, ended: ended, stream: stream, blob: blob, session: session}
+      Map.merge(handles, %{conn: conn, closed: closed, path: tmp_db_path("refused_stack")})
+    end
+
+    # The callers whose call had a stack, once at least one call had none.
+    defp until_refused(callers, call, args, own?, rounds \\ 500) do
+      answers = at_once(callers, call, args)
+      {refused, given} = Enum.split_with(answers, fn {_caller, answer} -> refused?(answer) end)
+      assert for({_caller, answer} <- given, not own?.(answer), do: {call, answer}) == []
+      assert rounds > 0, "#{call}: no call was refused in 500 rounds of #{length(callers)}"
+      given = for {caller, _answer} <- given, do: caller
+
+      case refused do
+        [] -> given ++ until_refused(callers, call, args, own?, rounds - 1)
+        [_ | _] -> given
       end
     end
 
-    defp stacks do
+    defp wrong_answers(callers, calls) do
+      for {call, args, expected} <- calls,
+          {_caller, answer} <- at_once(callers, call, args),
+          answer != expected,
+          uniq: true,
+          do: {call, answer}
+    end
+
+    # An atom among `args` that names one of the caller's own handles stands for it.
+    defp at_once(callers, call, args) do
+      tasks =
+        for caller <- callers do
+          args = Enum.map(args, &Map.get(caller, &1, &1))
+          Task.async(fn -> receive do: (:go -> {caller, apply(XqliteNIF, call, args)}) end)
+        end
+
+      for task <- tasks, do: send(task.pid, :go)
+      results = Task.yield_many(tasks, timeout: 10_000, on_timeout: :kill_task)
+      answers = for {_task, {:ok, answer}} <- results, do: answer
+      assert length(answers) == length(callers), "#{call}: #{length(answers)} calls answered"
+      answers
+    end
+
+    defp refused?({:error, {:cannot_allocate_stack, details}}) do
+      assert %{byte_size: @stack_bytes, os_code: 12, message: message} = details
+      assert is_binary(message)
+      assert map_size(details) == 3
+    end
+
+    defp refused?(_answer), do: false
+
+    defp large_mappings do
       assert {:ok, maps} = File.read("/proc/self/maps")
 
-      ~r/^([0-9a-f]+)-([0-9a-f]+) rw/m
-      |> Regex.scan(maps, capture: :all_but_first)
-      |> Enum.count(fn [from, to] ->
-        String.to_integer(to, 16) - String.to_integer(from, 16) == @stack_bytes
-      end)
+      for [from, to] <- Regex.scan(~r/^(\w+)-(\w+) /m, maps, capture: :all_but_first),
+          size = String.to_integer(to, 16) - String.to_integer(from, 16),
+          size >= @stack_bytes,
+          do: size
     end
 
     defp limit_writable_memory(limit) do

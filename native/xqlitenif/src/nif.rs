@@ -264,7 +264,10 @@ fn explain_analyze<'a>(
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn autocommit(handle: ResourceArc<XqliteConn>) -> Result<bool, XqliteError> {
-    connection::with_conn(&handle, |conn| Ok(conn.is_autocommit()))
+    connection::with_handle_on_any_stack(&handle, |db| {
+        // SAFETY: `db` is the open connection's handle, and its Mutex is held.
+        Ok(unsafe { ffi::sqlite3_get_autocommit(db) } != 0)
+    })
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
@@ -290,13 +293,14 @@ fn txn_state<'a>(
     handle: ResourceArc<XqliteConn>,
     db_name: NameOrAll,
 ) -> Result<Term<'a>, XqliteError> {
-    let state = connection::with_conn(&handle, |conn| match db_name.as_deref() {
-        Some(name) => crate::schema::require_db_name(conn, name),
-        // SAFETY: with_conn holds the connection Mutex, so `handle()` is the
-        // live `sqlite3*`; a NULL name asks for the highest state over every
-        // attached database.
-        None => Ok(unsafe { ffi::sqlite3_txn_state(conn.handle(), std::ptr::null()) }),
-    })?;
+    let state =
+        connection::with_handle_on_any_stack(&handle, |db| match db_name.as_deref() {
+            // SAFETY: `db` is the open connection's handle, and its Mutex is held.
+            Some(name) => unsafe { crate::schema::txn_state_of(db, name) },
+            // SAFETY: as above; a NULL name asks for the highest state over every
+            // attached database.
+            None => Ok(unsafe { ffi::sqlite3_txn_state(db, std::ptr::null()) }),
+        })?;
 
     let atom = match state {
         ffi::SQLITE_TXN_NONE => atoms::none(),
@@ -827,17 +831,26 @@ fn strict_rebuild<'a>(
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn last_insert_rowid(handle: ResourceArc<XqliteConn>) -> Result<i64, XqliteError> {
-    connection::with_conn(&handle, |conn| Ok(conn.last_insert_rowid()))
+    connection::with_handle_on_any_stack(&handle, |db| {
+        // SAFETY: `db` is the open connection's handle, and its Mutex is held.
+        Ok(unsafe { ffi::sqlite3_last_insert_rowid(db) })
+    })
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn changes(handle: ResourceArc<XqliteConn>) -> Result<u64, XqliteError> {
-    connection::with_conn(&handle, |conn| Ok(conn.changes()))
+    connection::with_handle_on_any_stack(&handle, |db| {
+        // SAFETY: `db` is the open connection's handle, and its Mutex is held.
+        Ok(unsafe { ffi::sqlite3_changes64(db) } as u64)
+    })
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn total_changes(handle: ResourceArc<XqliteConn>) -> Result<u64, XqliteError> {
-    connection::with_conn(&handle, |conn| Ok(conn.total_changes()))
+    connection::with_handle_on_any_stack(&handle, |db| {
+        // SAFETY: `db` is the open connection's handle, and its Mutex is held.
+        Ok(unsafe { ffi::sqlite3_total_changes64(db) } as u64)
+    })
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
@@ -1108,18 +1121,19 @@ fn stmt_multi_step_impl<'a>(
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn stmt_reset(env: Env<'_>, stmt_handle: ResourceArc<XqliteStatement>) -> Term<'_> {
-    let result = stmt_handle.with_live_stmt(|stmt_ptr, db_handle| {
+    let result = connection::with_handle_on_any_stack(&stmt_handle.conn_resource_arc, |db| {
+        let stmt = NonNull::new(stmt_handle.atomic_raw_stmt.load(Ordering::Acquire))
+            .ok_or(XqliteError::StatementFinalized)?;
         // The statement starts from the top, so an error held back from an
         // earlier batch belongs to a run that is over.
         let _ = stmt_handle.take_pending_error();
         let holds_row = stmt_handle.take_holds_row();
 
-        // SAFETY: with_live_stmt holds the connection mutex and proved
-        // stmt_ptr live.
-        let ended = unsafe { statement::end_run(db_handle, stmt_ptr, ffi::sqlite3_reset) };
+        // SAFETY: the Mutex of the connection `db` is held, and under it a cell that is
+        // not null holds a live statement of that connection.
+        let ended = unsafe { statement::end_run(db, stmt.as_ptr(), ffi::sqlite3_reset) };
         match holds_row {
-            // SAFETY: as above; a statement holding a row is not idle.
-            true => ended.map_err(|e| unsafe { statement::busy_step(e, stmt_ptr, false) }),
+            true => ended,
             false => Ok(()),
         }
     });

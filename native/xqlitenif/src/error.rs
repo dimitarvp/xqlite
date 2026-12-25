@@ -255,7 +255,7 @@ pub(crate) enum ListRefusal {
 }
 
 /// What a busy answer leaves to run again. `connection::judge` decides `Unjudged`; a commit
-/// inside a finalize or a stream or blob close never meets it and reads `:none`.
+/// inside a finalize, a reset or a stream or blob close never meets it and reads `:none`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Retry {
     Unjudged,

@@ -498,7 +498,7 @@ fn handle_open_result(
 }
 
 pub(crate) fn close_connection(handle: &ResourceArc<XqliteConn>) -> Result<(), XqliteError> {
-    release_on_any_stack(|| handle.lock_conn(|slot| drain_and_close_connection(handle, slot?)))
+    on_any_stack(|| handle.lock_conn(|slot| drain_and_close_connection(handle, slot?)))
 }
 
 fn drain_and_close_connection(
@@ -518,10 +518,10 @@ fn drain_and_close_connection(
     }
 }
 
-/// Runs a call that only releases, on the thread's own stack when the system refuses it a
-/// large one: it compiles no SQL, and a caller must always be able to release.
-fn release_on_any_stack<R>(release: impl Fn() -> R) -> R {
-    on_large_stack(&release).unwrap_or_else(|_refused| release())
+/// Runs a call that compiles no SQL, on the thread's own stack when the system refuses it a
+/// large one: refused, it would leave its caller half way through a release, a run or a write.
+fn on_any_stack<R>(call: impl Fn() -> R) -> R {
+    on_large_stack(&call).unwrap_or_else(|_refused| call())
 }
 
 /// Hands `call`, which only releases, the raw handle with the connection Mutex held; it is
@@ -533,7 +533,21 @@ pub(crate) fn release_handle_under_lock<R>(
     // SAFETY: the pointer is only read here, and the Mutex stays held for `call`.
     let db = |conn: &Connection| unsafe { conn.handle() };
     let db = |slot: &mut Option<Connection>| slot.as_ref().map_or(std::ptr::null_mut(), db);
-    release_on_any_stack(|| handle.lock_conn(|slot| call(slot.map(db))))
+    on_any_stack(|| handle.lock_conn(|slot| call(slot.map(db))))
+}
+
+/// Hands `call`, which compiles no SQL, the open connection's raw handle, its Mutex held.
+pub(crate) fn with_handle_on_any_stack<R>(
+    handle: &XqliteConn,
+    call: impl Fn(*mut ffi::sqlite3) -> Result<R, XqliteError>,
+) -> Result<R, XqliteError> {
+    on_any_stack(|| {
+        handle.lock_conn(|slot| {
+            let conn = slot?.as_ref().ok_or(XqliteError::ConnectionClosed)?;
+            // SAFETY: the pointer is only read here, and the Mutex stays held for `call`.
+            call(unsafe { conn.handle() })
+        })
+    })
 }
 
 /// Runs `sqlite3_close` and answers its result: dropping the `Connection`
