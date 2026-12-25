@@ -1177,10 +1177,12 @@ fn stmt_clear_bindings(env: Env<'_>, stmt_handle: ResourceArc<XqliteStatement>) 
 fn stmt_column_names(
     stmt_handle: ResourceArc<XqliteStatement>,
 ) -> Result<Vec<String>, XqliteError> {
-    let live = stmt_handle.with_live_stmt(|stmt_ptr, _db_handle| {
-        // SAFETY: with_live_stmt holds the connection mutex and proved
-        // stmt_ptr live.
-        unsafe { statement::column_names(stmt_ptr) }
+    let live = connection::with_handle_on_any_stack(&stmt_handle.conn_resource_arc, |_db| {
+        let stmt = NonNull::new(stmt_handle.atomic_raw_stmt.load(Ordering::Acquire))
+            .ok_or(XqliteError::StatementFinalized)?;
+        // SAFETY: the connection's Mutex is held, and under it a cell that is
+        // not null holds a live statement of that connection.
+        unsafe { statement::column_names(stmt.as_ptr()) }
     });
 
     match live {

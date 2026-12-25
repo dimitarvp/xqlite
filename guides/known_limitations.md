@@ -384,9 +384,9 @@ inside, write it again once the transaction has ended.
   `Xqlite.commit/1` and `Xqlite.rollback/1` can answer this error too, and the transaction
   is then still open. Some calls never answer it: those that release something or end a
   run, such as `Xqlite.close/1`, `Xqlite.finalize/1`, `Xqlite.reset/1` and
-  `Xqlite.clear_bindings/1`, and the reads `Xqlite.changes/1`, `Xqlite.total_changes/1`,
-  `Xqlite.last_insert_rowid/1`, `Xqlite.autocommit/1` and `Xqlite.txn_state/2`. A call
-  that answers this error did nothing.
+  `Xqlite.clear_bindings/1`, and the reads `Xqlite.column_names/1`, `Xqlite.changes/1`,
+  `Xqlite.total_changes/1`, `Xqlite.last_insert_rowid/1`, `Xqlite.autocommit/1` and
+  `Xqlite.txn_state/2`. A call that answers this error did nothing.
 
 - **A statement as deep as the limits allow compiles for seconds, and nothing interrupts a
   compile.** The deepest one we found, 713 KB of SQL, took about 8 seconds to compile on
