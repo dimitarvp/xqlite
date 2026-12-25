@@ -131,7 +131,7 @@ jobs:
   test:
     name: Tests
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     needs: format_and_lint
     strategy:
       fail-fast: false
