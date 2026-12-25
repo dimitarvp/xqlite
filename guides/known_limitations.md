@@ -145,6 +145,13 @@ inside, write it again once the transaction has ended.
   asks xqlite nothing, and inside a transaction xqlite reads such an answer
   as one that only a new transaction clears. Run the backup outside a
   transaction to wait for that lock as the busy settings say.
+- SQLite copies nothing over a database with content that is in memory,
+  temporary or in WAL mode when the source has another page size. The answer
+  `{:error, {:page_size_mismatch, %{source_page_size: s,
+  destination_page_size: d}}}` names both. For `Xqlite.restore/3` into a
+  database in memory, load the bytes of the file, once checkpointed, with
+  `Xqlite.deserialize/4`; for a backup, copy to a new file; or take the
+  destination out of WAL mode first.
 
 ## Sessions and changesets
 
@@ -406,6 +413,29 @@ inside, write it again once the transaction has ended.
   only as far as your own SQL needs, leave `:parser_depth` alone, and raise neither on a
   connection that runs SQL or opens files you did not write.
 
+- **A view that calls `rtreecheck()` on itself ends the VM.** `rtreecheck` is SQLite's
+  check of an R-Tree table, and it reads the table it is given with a statement of its
+  own. Give it a view of three or more columns whose own `SELECT` calls `rtreecheck` on
+  that view, or two such views that name each other, and SQLite calls itself without an
+  end. The stack is used up at any size, and no error comes back. `CREATE VIEW` works;
+  the first read of the view ends the VM. No limit counts this kind of nesting. Nobody
+  writes such a view by accident, so it matters on a connection that runs SQL or opens
+  files you did not write. Turn `trusted_schema` off there:
+
+  ```elixir
+  :ok = Xqlite.Pragma.put(conn, :trusted_schema, false)
+  ```
+
+  The read then answers `{:error, {:sqlite_failure, %{code: 1, extended_code: 1,
+  message: _}}}`. With the setting off, SQLite refuses inside views, triggers, `CHECK`
+  constraints, defaults, generated columns and indexes every function and virtual table
+  that its authors have not audited for use there. `rtreecheck` is one of them, and so
+  are the functions of an extension you load, unless the extension marks them as safe.
+  SQLite keeps the setting on for old schemas and
+  [encourages every application to turn it off](https://www.sqlite.org/pragma.html#pragma_trusted_schema).
+  xqlite opens a connection with SQLite's default. The setting belongs to the connection
+  and is not stored in the file, so set it after every open.
+
 - **A database file with a deeper stored definition needs the option `:limits`.** SQLite
   reads the definitions in a file under the same limits. One `CHECK` of 200 conditions, or
   one view of 121 selects, makes `Xqlite.open/2` answer
@@ -416,6 +446,12 @@ inside, write it again once the transaction has ended.
   `ATTACH` of such a file answers the same. `Xqlite.deserialize/4` and `Xqlite.restore/3`
   read their source under the limits of your connection. They reject such an image or file
   with code 11, and replace nothing, until you raise the limit there.
+
+  A definition that is deep only when it is used is not rejected: 300 views that each read
+  the one before, 300 generated columns that each read the one before, or a chain of 150
+  triggers. `Xqlite.restore/3` and `Xqlite.deserialize/4` answer `:ok` for a file or image
+  that holds one, and its other tables read. Only a statement that uses the deep
+  definition answers `{:error, {:sqlite_failure, %{code: 1}}}`.
 
 - A `:sql_length` limit below 71 bytes, SQLite's own schema-table
   definition, or below the longest `CREATE` text of the connection's

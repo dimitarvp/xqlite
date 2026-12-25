@@ -185,11 +185,35 @@ statement for SQLite to reject:
 deny too. The PRAGMAs they run on their own, `page_count` in one and
 `encoding` and `writable_schema = RESET` in the other, pass the authorizer
 while the call holds the connection; the same PRAGMAs in your own SQL stay
-denied.
+denied. A copy that SQLite refuses for its page size reads `page_size` the
+same way.
 
 The authorizer restricts *what* untrusted SQL
 may do; it is not a substitute for parameterizing *values* — use both. See
 [SQLite — Compile-time Authorization](https://www.sqlite.org/c3ref/set_authorizer.html).
+
+## A schema you did not write: turn `trusted_schema` off
+
+A database file carries its views, triggers, `CHECK` constraints and defaults, and
+SQLite runs them when your statements touch them. By default it lets them call almost
+any SQL function. One built-in function is enough to end the VM from there: a view that calls
+`rtreecheck()` on itself, described under Limits in
+[Known limitations](known_limitations.md#limits). On a connection that opens a file, or
+runs schema statements, that you did not write:
+
+```elixir
+{:ok, conn} = Xqlite.open(path)
+:ok = Xqlite.Pragma.put(conn, :trusted_schema, false)
+```
+
+SQLite then refuses, in those places, every function and virtual table that its authors
+have not audited for use there, and a statement that reaches one answers
+`{:error, {:sqlite_failure, %{code: 1, extended_code: 1, message: _}}}`. The functions
+of an extension you load are refused there too, unless the extension marks them as safe.
+The setting belongs to the connection and is not stored in the file, so set it after
+every open. SQLite keeps it on for old schemas and
+[encourages every application to turn it off](https://www.sqlite.org/pragma.html#pragma_trusted_schema);
+xqlite opens a connection with SQLite's default.
 
 ## SQL injection: always parameterize
 
