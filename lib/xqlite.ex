@@ -83,7 +83,7 @@ defmodule Xqlite do
                         type: {:list, {:tuple, [:atom, :integer]}},
                         type_doc: "`t:keyword/0`",
                         doc:
-                          "The limits to set, each a category and a value as `put_limit/3` takes them: `limits: [expr_depth: 400]`. They are set before the PRAGMAs above and before SQLite reads the file's schema. An entry `put_limit/3` refuses answers its error, a category given twice `:duplicate_key`, and no file is opened."
+                          "The limits to set, each a category and a value as `put_limit/3` takes them: `limits: [expr_depth: 300]`. They are set before the PRAGMAs above and before SQLite reads the file's schema. An entry `put_limit/3` refuses answers its error, a category given twice `:duplicate_key`, and no file is opened."
                       ]
                     )
 
@@ -178,7 +178,8 @@ defmodule Xqlite do
   does not classify, has the primary code there and the extended one in
   `:extended_code`. `:message` is for people to read: SQLite's own text, at times
   with this library's words around it, or this library's where SQLite gave none
-  (`nil` in a `:sqlite_failure` of `connection_stats/1`).
+  (`nil` in a `:sqlite_failure` of `connection_stats/1`); in `:cannot_allocate_stack` it
+  is the operating system's.
 
   Four of them name a database object: `:no_such_table`, `:no_such_index`,
   `:table_exists` and `:index_exists` carry the name SQLite itself printed,
@@ -233,6 +234,13 @@ defmodule Xqlite do
   `in_force` in the form `Xqlite.Pragma.get/2` reads; `:unexpected_value` a
   number no mode of a mode PRAGMA names, and `:strict_violations` what
   `check_strict_violations/2` reports.
+
+  `:cannot_allocate_stack` is the operating system refusing the large stack that a VM
+  thread runs SQLite on (see "Limits" in `open/2`): `:byte_size` is the size asked for and
+  `:os_code` the system's own error number. Every call that reaches a connection can answer
+  it, even on a closed one, except the calls that only release something, such as `close/1`
+  and `finalize/1`. The refused call never reached SQLite. The Known limitations guide says
+  which systems refuse the stack and what helps.
 
   Two of them are about a binary handed in where text was meant, one byte
   apart. `:invalid_utf8_in_string` is a binary whose bytes are not UTF-8 —
@@ -583,8 +591,9 @@ defmodule Xqlite do
 
   ## Limits
 
-  SQLite compiles SQL with recursive code, on the small stack of a VM thread, and SQL
-  deep enough to overflow that stack ends the VM. So every open function lowers four of
+  SQLite compiles SQL with recursive code, and SQL deep enough to overflow the stack, the
+  memory a thread uses for function calls, ends the VM. So xqlite runs SQLite on a stack of
+  256 MB of its own, one per VM thread, and every open function lowers four of
   SQLite's limits: `:expr_depth` to 200 (SQLite's own value is 1000), `:compound_select`
   to 120 (500), `:trigger_depth` to 100 (1000) and `:like_pattern_length` to 2000 bytes
   (50_000). SQL past one answers `{:error, {:sqlite_failure, %{code: 1}}}`.
@@ -3627,9 +3636,9 @@ defmodule Xqlite do
   a statement of this connection that SQLite counts as a write is mid-run (a write, or a
   `PRAGMA journal_mode` or `wal_checkpoint`, stepped but not yet run to its end or reset; a blob
   open for writing) `{:error, :statement_mid_run}`.
-  That answer, a deferred foreign key still broken and another connection's
-  lock all leave the transaction open: repair and commit again, or call
-  `rollback/1`. `autocommit/1` tells whether a transaction is open. `commit/1` first waits for
+  That answer, a deferred foreign key still broken, another connection's
+  lock and `:cannot_allocate_stack` all leave the transaction open: repair
+  and commit again, or call `rollback/1`. `autocommit/1` tells whether a transaction is open. `commit/1` first waits for
   that lock in your process as the busy settings say; when they give up the transaction is still
   open, and in rollback-journal mode it keeps new readers out until you commit again or roll back.
   """
@@ -3800,8 +3809,9 @@ defmodule Xqlite do
   category, value: value}}}` before the category is looked at; a term of the
   wrong kind raises `FunctionClauseError`.
 
-  Raising one of the four limits whose opening values `get_limit/2` gives lets deep SQL end
-  the VM: do it for SQL you know, or with larger stacks, as the Known limitations guide says.
+  A raised `:expr_depth` lets deep SQL take more stack and longer to compile, and at 400 a
+  chain of deep views ended the VM in our tests: do it for SQL you know. The Known
+  limitations guide has the measurements.
 
   `:length` bounds every TEXT or BLOB parameter a function binds
   (`:value_too_large`) and every value SQLite reads or builds (`:too_big`).

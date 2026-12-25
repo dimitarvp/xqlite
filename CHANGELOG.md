@@ -50,18 +50,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   text "no such function".
 
 - **The open option `:limits`.** `Xqlite.open/2` and `Xqlite.open_in_memory/1` take a
-  keyword list of limits, such as `limits: [expr_depth: 400]`, and set them as
+  keyword list of limits, such as `limits: [expr_depth: 300]`, and set them as
   `Xqlite.put_limit/3` does, before SQLite reads the file's schema. An entry that
   `put_limit/3` refuses returns the same error, a category given twice returns
   `{:error, {:invalid_option, %{reason: :duplicate_key}}}`, and no file is opened.
 
 ### Changed
 
-- **Breaking: every connection opens with four of SQLite's limits lowered.** SQLite
-  runs SQL with recursive C code on the stack of a VM thread, 320 KB by default, and SQL
-  that was deep enough ended the whole VM with a segmentation fault. A `UNION ALL` of 352
+- **SQLite runs on a stack of its own, 256 MB per thread.** SQLite compiles SQL with C
+  functions that call themselves, so deep SQL needs a lot of stack, the memory a thread
+  uses for function calls. It had the stack of a VM thread, 320 KB by default, and SQL
+  that overflowed it ended the whole VM with a segmentation fault: a `UNION ALL` of 352
   selects did it, a sum of 498 terms, or a `LIKE` pattern with 3421 wildcards in a
-  parameter. Such SQL now returns `{:error, {:sqlite_failure, %{code: 1}}}`. The limits:
+  parameter. Now each thread that runs SQLite gets a second, large stack, on every target,
+  Windows included. The deepest statement we found within the limits of the next entry
+  uses 69 MB of it.
+
+  The 256 MB are address space, not memory in use: the VM's ten dirty I/O threads take
+  2.5 GB of addresses, and an ordinary query uses 8 to 16 KB of its stack. A thread keeps
+  what a deep statement used until the VM ends. A system that counts address space as used
+  memory, or limits it, can refuse the stack. The call then returns the new error
+  `{:error, {:cannot_allocate_stack, %{byte_size: 268_435_456, os_code: os_code, message: message}}}`,
+  with the operating system's error number and text. The Known limitations guide says
+  which systems do this and what helps.
+
+- **Breaking: every connection opens with four of SQLite's limits lowered.** They bound
+  how much stack and how much compile time one statement can take: at SQLite's own values,
+  deep shapes nested in each other can need more than the 256 MB of the entry above. SQL
+  past a limit returns `{:error, {:sqlite_failure, %{code: 1}}}`. The limits:
   - `:expr_depth`: 200, was 1000
   - `:compound_select`: 120, was 500
   - `:trigger_depth`: 100, was 1000
@@ -72,14 +88,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table returns that error too, until you open the connection with a higher limit, such as
   `limits: [trigger_depth: 1000]`. A database file whose stored schema is past a limit
   returns `{:error, {:cannot_execute_pragma, %{code: 11}}}` from `Xqlite.open/2` until the
-  option raises the limit. SQL that nests several deep shapes in each other can
-  still end the VM. The Known limitations guide says what each limit rejects, what a
-  raised limit risks and which VM flag helps.
-
-- **JSON nests 500 levels deep, no longer 1000.** The bundled SQLite is now built with
-  `SQLITE_JSON_MAX_DEPTH=500`, because no limit of a connection bounds the nesting and 1000
-  levels left no margin on that stack. For deeper JSON `json_valid` returns 0, and `json`,
-  `json_extract` and the others that read it return an error.
+  option raises the limit. The Known limitations guide says what each limit rejects and
+  what a raised limit risks.
 
 - **Breaking: a double-quoted name that is no column is an error.** The bundled
   SQLite is now built with `SQLITE_DQS=0`. Before, `SELECT "nmae" FROM users`

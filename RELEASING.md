@@ -63,15 +63,19 @@ The tag is `v` plus the exact version: `.github/workflows/release.yml`
 triggers on tags matching `v*`, and `lib/xqlite/xqlitenif.ex` builds its
 download URL from `v#{@version}`.
 
-The tag also starts `.github/workflows/macos.yml`, which runs the test
-suite on macOS every night, on every `v*` tag and by hand; `ci.yml` has no
-macOS job. The release waits for the tag's macOS run: go on to the
-checksums and the Hex publish only when it is green. GitHub can cancel a
-macOS job that waited for a runner before any step ran; rerun it with
+The tag also starts `.github/workflows/macos.yml` and
+`.github/workflows/linux_targets.yml`. Both run every night, on every `v*`
+tag and by hand. The first runs the test suite on macOS. The second runs it
+on x86_64 Linux with musl and on aarch64 Linux with glibc and with musl, and
+runs the crate's Rust tests for riscv64 under emulation. `ci.yml` has none of
+these. The release waits for both of the tag's runs: go on to the checksums
+and the Hex publish only when they are green. GitHub can cancel a macOS job
+that waited for a runner before any step ran; rerun it with
 `gh run rerun <id> --failed` until every job has run.
 
 ```bash
 gh run list --workflow=macos.yml --branch vX.Y.Z   # then gh run watch <id>
+gh run list --workflow=linux_targets.yml --branch vX.Y.Z
 ```
 
 ## The release workflow
@@ -108,6 +112,10 @@ tools come from `rustup component add llvm-tools`. A missing marker fails
 the job, and so does a library the job cannot find or read, so that target
 ships no asset; the job summary names the library, the tool and the marker
 lines it found.
+
+The riscv64 job then runs the crate's Rust tests under emulation with
+`cross test --release`, because GitHub has no riscv64 runner. A failing test
+stops that target's upload. The Elixir suite does not run on riscv64.
 
 ```bash
 gh run list --workflow=release.yml --limit 1   # then gh run watch <id>
@@ -156,10 +164,9 @@ dependent projects' task lists. `native/xqlitenif/.cargo` is on that list
 and load-bearing: it carries the `LIBSQLITE3_FLAGS` that turn on
 `SQLITE_ENABLE_STMT_SCANSTATUS`, without which a user's source build has
 no working `explain_analyze`, set `SQLITE_DQS=0`, without which it
-reads a mistyped double-quoted name as a text, turn on
-`SQLITE_ENABLE_MATH_FUNCTIONS`, without which it has no `sqrt`, and set
-`SQLITE_JSON_MAX_DEPTH=500`, without which deep JSON has no margin on
-the VM's stack. Account setup bites once per machine:
+reads a mistyped double-quoted name as a text, and turn on
+`SQLITE_ENABLE_MATH_FUNCTIONS`, without which it has no `sqrt`. Account
+setup bites once per machine:
 
 - Hex 2.5 and newer authenticate through `mix hex.user auth`, an OAuth
   device flow. Without TOTP two-factor on the hex.pm account the token
@@ -237,6 +244,19 @@ with `components: rustfmt, clippy`.
 level, flipping `force_build:` in `lib/xqlite/xqlitenif.ex`. Without it CI
 would download and test the published binaries for whatever version
 `mix.exs` names, not the Rust in the branch.
+
+**Which release targets run tests.** x86_64 Linux with glibc and x86_64
+Windows: `ci.yml`. aarch64 macOS: `macos.yml`. x86_64 musl, aarch64 glibc
+and aarch64 musl: `linux_targets.yml`. riscv64: the crate's Rust tests only,
+nightly in `linux_targets.yml` and before the upload in `release.yml`; the
+two install `cross` and run it the same way, so change them together. x86_64
+macOS: no workflow; run the suite by hand on an Intel Mac before a release.
+All of these test a build from source, not the uploaded file.
+
+**Alpine jobs.** `linux_targets.yml` starts its musl containers with
+`docker run`, because GitHub's runner cannot run a JavaScript action inside
+an Alpine container on arm64. Its image tag names the Elixir and OTP pair:
+move it together with the newest pair in `ci.yml`.
 
 **Windows.** The suite compiles a small SQLite loadable extension before
 it runs (`test/test_helper.exs`, which finds `sqlite3ext.h` in the Cargo

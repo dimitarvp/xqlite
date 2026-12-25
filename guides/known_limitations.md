@@ -318,11 +318,21 @@ inside, write it again once the transaction has ended.
 
 ## Limits
 
-- **SQL that is deep enough can end the VM, so every connection opens with four
-  limits lowered.** SQLite compiles and runs SQL with recursive C code and assumes a
-  stack of a megabyte or more. The VM's dirty I/O threads, where xqlite runs SQLite,
-  have 320 KB by default. SQL that overflows that stack ends the whole VM: no error
-  comes back and no supervisor can help. The limits a connection opens with:
+- **SQLite runs on a large stack of its own, and four limits bound how deep SQL can
+  go.** SQLite compiles SQL with C functions that call themselves, so deep SQL needs a
+  lot of stack, the memory a thread uses for function calls. A stack that overflows ends
+  the whole VM: no error comes back and no supervisor can help. The VM's dirty I/O
+  threads, where xqlite runs SQLite, have a stack of 320 KB by default, which is too
+  little. So xqlite gives each of these threads a second stack of 256 MB, on every
+  platform it supports. A thread gets it at its first call on a connection and keeps it.
+
+  The 256 MB are address space, not memory in use. The VM's ten dirty I/O threads take
+  2.5 GB of addresses, which tools such as `ps` show as virtual size, and on Linux an
+  ordinary query uses 8 to 16 KB of its stack. The exception is a VM started with `+Mlpm all`,
+  which locks its memory: there all 256 MB of each stack are in use.
+
+  The limits a connection opens with bound how much of that stack, and how much compile
+  time, one statement can take:
 
   | Limit | xqlite | SQLite | The smallest SQL it rejects |
   |---|---|---|---|
@@ -336,28 +346,62 @@ inside, write it again once the transaction has ended.
   `DELETE` that cascades through 100 or more levels of rows in a table that refers to
   itself, such as a deep tree of comments, answers the same error until you open the
   connection with a higher limit, such as `limits: [trigger_depth: 1000]`. `IN` lists and
-  the `VALUES` rows of an `INSERT` are not affected. JSON nests 500 levels deep instead of SQLite's 1000, and no
-  option changes that.
+  the `VALUES` rows of an `INSERT` are not affected.
 
-- **Shapes nested in each other can still end the VM, until a later release runs SQLite
-  on a larger stack.** Each limit counts one kind of depth, but the stack a statement
-  needs grows with their product. In our tests three chained CTEs with a sum of 190 terms
-  in each still ended the VM, and so did four with a `UNION ALL` of 110 selects in each.
-  If you run SQL or open database files that you did not write, start the VM with larger
-  stacks for these threads: `+sssdio 4096` in `vm.args`, or `elixir --erl "+sssdio 4096"`.
-  That is 32 MB of address space for each of the 10 threads. With the limits above it held
-  everything we tried, which is not every combination there is.
+  Each limit counts one kind of depth, but the stack a statement needs grows with their
+  product: subqueries, views and generated columns nested in each other, with a deep
+  expression in each. The deepest statement we found within the four limits uses 69 MB.
+  That is a measurement, not a proof. An extension you load runs on the same stack, and no
+  limit bounds how deep its own C functions call themselves.
 
-- **A raised limit brings the risk back.** Set a limit with the option `:limits` of
-  `Xqlite.open/2` and `Xqlite.open_in_memory/1`, as in `limits: [expr_depth: 400]`, or
-  later with `Xqlite.put_limit/3`. On our test machine, with SQLite's own limits and the
-  VM's default stacks, each of these ended the VM: a `UNION ALL` of 352 selects, a sum of
-  498 terms, 453 nested function calls, 924 `OR` conditions, 231 such generated columns,
-  204 tables linked by triggers, and a `LIKE` pattern with 3421 wildcards, where only the
-  parameter is long. The numbers differ between builds. `+sssdio 1024` held each of them
-  alone. A cascade through the rows of one table does not use up the stack, so a higher
-  `:trigger_depth` is safe unless 200 or more tables are linked by triggers or cascading
-  keys.
+- **The system can refuse the stack: `:cannot_allocate_stack`.** The call then answers
+  `{:error, {:cannot_allocate_stack, %{byte_size: 268_435_456, os_code: 12, message: _}}}`,
+  where `os_code` is the operating system's own error number; 12 is Linux's "Cannot
+  allocate memory". Linux with its default settings does not count the stacks as used
+  memory. These settings can refuse them:
+
+  - strict memory accounting (`vm.overcommit_memory=2`), which counts all 256 MB of each
+    stack as used;
+  - a limit on the address space or the data of the process: `ulimit -v` and `ulimit -d`,
+    or `LimitAS` and `LimitDATA` in a systemd unit;
+  - a limit on locked memory (`ulimit -l`) for a VM started with `+Mlpm all`.
+
+  A container's memory limit does not: it counts only the part of a stack that was used.
+  Loosen the setting, or start the VM with fewer dirty I/O threads: `+SDio 4` in `vm.args`
+  needs 1 GB instead of 2.5 GB, and lets four calls into SQLite run at once instead of
+  ten. Each thread asks for its own stack, so the same call can work on one thread and
+  fail on another. In a quiet application a repeat mostly lands on the same thread. The
+  next call on a refused thread asks again, so nothing needs a restart once the system has
+  room.
+
+  `Xqlite.commit/1` and `Xqlite.rollback/1` can answer this error too, and the transaction
+  is then still open. The calls that only release something, such as `Xqlite.close/1` and
+  `Xqlite.finalize/1`, never answer it.
+
+- **A statement as deep as the limits allow compiles for seconds, and nothing interrupts a
+  compile.** The deepest one we found, 713 KB of SQL, took about 8 seconds to compile on
+  our test machine. A cancel sent after one second was answered when the compile ended,
+  so a timeout that cancels comes late too. The statement also leaves the stack it used,
+  up to 69 MB, in memory on its thread until the VM ends. If you run SQL that you did not
+  write, a lower `:expr_depth` helps: at 100 the deepest statement took half a second and
+  17 MB.
+
+- **Raised limits can let SQL end the VM again.** Set a limit with the option `:limits` of
+  `Xqlite.open/2` and `Xqlite.open_in_memory/1`, as in `limits: [expr_depth: 300]`, or
+  later with `Xqlite.put_limit/3`. What we measured on Linux:
+
+  | Limits | The deepest SQL we tried |
+  |---|---|
+  | `:expr_depth` 200, the other three at SQLite's own values | 88 MB of stack |
+  | `:expr_depth` 300 | 160 MB of stack, 39 seconds to compile |
+  | `:expr_depth` 400 | ended the VM: a chain of 398 views, each with 398 `BETWEEN` tests nested in each other |
+
+  A chain of 1000 triggers or cascading keys alone uses under 2 MB, so raising
+  `:trigger_depth` for one is safe. A single statement at `:expr_depth` 400 used 152 MB,
+  because SQLite's `:parser_depth` limit, 2500 by default, stops it there; with that limit
+  raised as well we calculate 280 MB, more than the stack holds. So raise `:expr_depth`
+  only as far as your own SQL needs, leave `:parser_depth` alone, and raise neither on a
+  connection that runs SQL or opens files you did not write.
 
 - **A database file with a deeper stored definition needs the option `:limits`.** SQLite
   reads the definitions in a file under the same limits. One `CHECK` of 200 conditions, or

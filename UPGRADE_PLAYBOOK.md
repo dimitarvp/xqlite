@@ -50,13 +50,12 @@ here is optional on a bump that changes the bundled SQLite version.
    - `ENABLE_MATH_FUNCTIONS` present (set in the same place; `sqrt`,
      `power` and the rest of SQLite's math list.
      `test/math_functions_law_test.exs` fails without it).
-   - JSON nests 500 levels deep (`SQLITE_JSON_MAX_DEPTH=500`, set in the
-     same place). `PRAGMA compile_options` does not list it;
-     `test/deep_sql_limit_law_test.exs` fails without it.
-   - The four limits in `limits.rs:set_opening` still fit the stack. A new
-     SQLite, or a new compiler, can use more stack for the same SQL. If
-     `test/deep_sql_limit_law_test.exs` ends with exit code 139, measure
-     the depths again and lower the values.
+   - The four limits in `limits.rs:set_opening` still fit the stack of
+     256 MB (`stack.rs:STACK_BYTES`). With SQLite 3.55.0 the deepest
+     statement found within them takes 69 MB. A new SQLite, or a new
+     compiler, can use more stack for the same SQL. If a test file ends
+     with exit code 139, measure the depths again, then lower the values or
+     raise the size.
    - `ENABLE_MEMORY_MANAGEMENT` ABSENT (with it, the page caches of all
      connections in a process form one group behind one lock; without it,
      each cache is its own group and has no such lock. The price: SQLite

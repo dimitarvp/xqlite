@@ -270,13 +270,25 @@ handle; the teardown runs under the connection mutex, on xqlite's release
 thread or in the call that holds it, failures are logged rather than
 unwrapped, and nothing in the drop path calls an operation that can panic.
 
-Neither layer covers a C stack that overflows, which ends the VM. SQL you did not
-write can do that by its depth, and so can the views and triggers of a database file
-you did not create. Every connection opens with limits that stop each kind of depth
-alone, but not several nested in each other. The authorizer does not help: it judges
-what a statement does, not how deep it is. For such SQL and such files, start the VM
-with `+sssdio 4096` and leave the limits as they are; the
-[Known limitations](known_limitations.md#limits) guide has the details.
+Neither layer covers an overflow of the stack, the memory a thread uses for function
+calls: it ends the VM. SQLite compiles SQL with C functions that call themselves, so
+SQL you did not write can use up a stack by its depth, and so can the views and triggers
+of a database file you did not create. Two things stand against that. xqlite runs SQLite
+on a stack of 256 MB of its own, and every connection opens with limits on how deep SQL
+can go. The deepest statement we found within those limits uses 69 MB. This is a
+measurement, not a proof. For such SQL and such files:
+
+- Do not raise the four limits a connection opens with. With `:expr_depth` raised to 400,
+  a chain of views used up the 256 MB and ended the VM in our tests.
+- Expect a statement that compiles for seconds. One as deep as the limits allow took
+  about 8 seconds here, and a cancel stops a running statement but not a compile. A
+  lower `:expr_depth` shortens it: at 100, set with `limits: [expr_depth: 100]`, the
+  deepest took half a second.
+- Load no extension you do not trust with the VM. Its C code runs on the same stack, and
+  no limit bounds how deep its own functions call themselves.
+
+The authorizer does not help here: it judges what a statement does, not how deep it is.
+The [Known limitations](known_limitations.md#limits) guide has the details.
 
 ## Defense in depth: API_ARMOR
 

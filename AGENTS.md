@@ -105,8 +105,14 @@ Pointers), updated whenever an arm is added or removed.
 - **Every `sqlite3_*` C call holds the connection `Mutex` for its whole
   duration.** An `AtomicPtr` swap gives ownership of the pointer, not
   access to the connection: another thread can be inside `sqlite3_step`
-  on it, a data race that crashes the VM. `nif.rs:stream_fetch_impl` keeps
-  its lock across the whole batch loop.
+  on it, a data race that crashes the VM. `nif.rs:fetch_batch` runs its
+  whole batch loop inside one lock hold.
+- **Every way to a connection runs on the large stack** (`stack.rs`: 256 MB
+  per thread), because deep SQL overflows a dirty I/O thread's own stack and
+  ends the VM. A new function takes the connection through
+  `connection.rs:with_conn` (or `with_conn_or_error`, `with_conn_mut`), opens
+  one through `open_connection` or `open_second_connection`, and only a
+  function that just releases a handle uses `release_handle_under_lock`.
 - Crashless Rust: no `unwrap`, `expect`, `panic!`, out-of-bounds
   indexing, or `unwrap_or*` on a caller's number — return a structured
   error. The crate has none today; a new one is justified in review.
@@ -119,12 +125,10 @@ Pointers), updated whenever an arm is added or removed.
   bundled build always passes `-DSQLITE_ENABLE_API_ARMOR`, turning C-API
   misuse into `SQLITE_MISUSE` instead of a crash beneath our raw
   pointers, and a system build may lack it. Never add a flag disabling
-  it; `.cargo/config.toml` adds four: `SQLITE_ENABLE_STMT_SCANSTATUS`,
+  it; `.cargo/config.toml` adds three: `SQLITE_ENABLE_STMT_SCANSTATUS`,
   which `explain_analyze` reads, `SQLITE_DQS=0`, which makes a double-quoted
-  name that is no column an error instead of a text,
-  `SQLITE_ENABLE_MATH_FUNCTIONS`, which compiles in SQLite's math functions,
-  and `SQLITE_JSON_MAX_DEPTH=500`, since no run-time limit bounds how deep
-  JSON nests and SQLite's 1000 has no margin on a dirty I/O thread's stack.
+  name that is no column an error instead of a text, and
+  `SQLITE_ENABLE_MATH_FUNCTIONS`, which compiles in SQLite's math functions.
 - The Rust `Mutex<Connection>` and rusqlite's `SQLITE_OPEN_NO_MUTEX` are
   complementary: `Connection` is `!Sync` so the Mutex is required anyway,
   and dropping SQLite's own mutex is safe because it serializes calls.
@@ -188,7 +192,8 @@ of `- [x] did a thing`, nothing else — the reader is a dev skimming.
 - `native/xqlitenif/src/` — `nif.rs` holds every `#[rustler::nif]`
   function and `lib.rs` the atoms and module list; the rest is one module
   per topic: the resources (`connection.rs`, `statement.rs`, `stream.rs`,
-  `blob.rs`, `session.rs`, `cancel.rs`), the hooks and callbacks
+  `blob.rs`, `session.rs`, `cancel.rs`), the stack SQLite runs on
+  (`stack.rs`, `stack_unix.rs`, `stack_windows.rs`), the hooks and callbacks
   (`hook_util.rs`, the per-hook modules, `progress_dispatch.rs`,
   `busy_handler.rs`, `authorizer.rs`), `error.rs` with
   `constraint_parse.rs`, and `query.rs`, `util.rs`, `schema.rs`,

@@ -9,9 +9,7 @@
 # default reads it as a text, so a typo in `CREATE INDEX` builds a useless index.
 # `SQLITE_ENABLE_MATH_FUNCTIONS` compiles in `sqrt`, `power`, `ln` and the rest of
 # SQLite's math list, which its default build leaves out.
-# `SQLITE_JSON_MAX_DEPTH=500` halves how deep JSON may nest: no run-time limit bounds
-# it, and SQLite's 1000 levels leave no margin on a dirty I/O thread's 320 KB stack.
-LIBSQLITE3_FLAGS = { value = "-DSQLITE_ENABLE_STMT_SCANSTATUS=1 -DSQLITE_DQS=0 -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_JSON_MAX_DEPTH=500", force = true }
+LIBSQLITE3_FLAGS = { value = "-DSQLITE_ENABLE_STMT_SCANSTATUS=1 -DSQLITE_DQS=0 -DSQLITE_ENABLE_MATH_FUNCTIONS", force = true }
 
 # rustler wraps every NIF — argument decoding included — in `catch_unwind`, so
 # a Rust panic becomes a catchable `:nif_panicked` instead of killing the VM.

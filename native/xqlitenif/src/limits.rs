@@ -15,7 +15,8 @@ use std::os::raw::c_int;
 const MAX_LIMIT_VALUE: i64 = c_int::MAX as i64;
 
 pub(crate) fn set_opening(conn: &Connection, caller: Option<&Connection>) {
-    // SQLite recurses in C to these depths; a dirty I/O thread has a stack of 320 KB.
+    // SQLite recurses in C to these depths, and the stack a statement needs grows with
+    // their product.
     for (id, lowered) in [
         (ffi::SQLITE_LIMIT_EXPR_DEPTH, 200),
         (ffi::SQLITE_LIMIT_COMPOUND_SELECT, 120),

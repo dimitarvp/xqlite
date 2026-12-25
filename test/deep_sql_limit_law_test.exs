@@ -61,8 +61,8 @@ defmodule Xqlite.DeepSqlLimitLawTest do
       end
     end
 
-    test "the anchor: JSON is read 500 levels deep and no deeper", %{conn: conn} do
-      for {levels, valid} <- [{500, 1}, {501, 0}] do
+    test "the anchor: JSON is read 1000 levels deep and no deeper", %{conn: conn} do
+      for {levels, valid} <- [{1000, 1}, {1001, 0}] do
         json = String.duplicate("[", levels) <> String.duplicate("]", levels)
         assert {:ok, %{rows: [[^valid]]}} = Xqlite.query(conn, "SELECT json_valid(?1)", [json])
       end
