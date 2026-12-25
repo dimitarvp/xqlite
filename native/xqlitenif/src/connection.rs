@@ -95,7 +95,7 @@ pub(crate) enum Orphan {
 
 #[derive(Debug)]
 pub(crate) struct XqliteConn {
-    pub(crate) conn: Mutex<Option<Connection>>,
+    conn: Mutex<Option<Connection>>,
 
     // Every statement, stream and blob xqlite opened on this connection and
     // has not released yet, keyed by its cell's address. `close_connection`
@@ -208,13 +208,16 @@ impl XqliteConn {
         self.orphans.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes the connection Mutex for a NIF call; see `ConnGuard`.
-    pub(crate) fn lock_conn(&self) -> Result<ConnGuard<'_>, XqliteError> {
-        let guard = self
-            .conn
-            .lock()
-            .map_err(|e| XqliteError::LockError(e.to_string()))?;
-        Ok(ConnGuard::new(self, guard))
+    /// Calls `call` with the connection Mutex held (see `ConnGuard`), or, the Mutex held
+    /// too, with the error of a poisoned one.
+    fn lock_conn<R>(
+        &self,
+        call: impl FnOnce(Result<&mut Option<Connection>, XqliteError>) -> R,
+    ) -> R {
+        match self.conn.lock() {
+            Ok(guard) => call(Ok(&mut *ConnGuard::new(self, guard))),
+            Err(poisoned) => call(Err(XqliteError::LockError(poisoned.to_string()))),
+        }
     }
 
     /// Releases the handles queued on this connection; a session is deleted only
@@ -255,16 +258,13 @@ impl XqliteConn {
 /// the hold starts and when it ends (not while a panic unwinds: that hold poisons
 /// the lock), and looks again after the unlock: a destructor queues, then wakes
 /// the release thread, whose `try_lock` fails while the hold lasts.
-pub(crate) struct ConnGuard<'a> {
+struct ConnGuard<'a> {
     conn: &'a XqliteConn,
     guard: ManuallyDrop<MutexGuard<'a, Option<Connection>>>,
 }
 
 impl<'a> ConnGuard<'a> {
-    pub(crate) fn new(
-        conn: &'a XqliteConn,
-        guard: MutexGuard<'a, Option<Connection>>,
-    ) -> Self {
+    fn new(conn: &'a XqliteConn, guard: MutexGuard<'a, Option<Connection>>) -> Self {
         // SAFETY: `guard` holds the connection Mutex.
         unsafe { conn.release_orphans(guard.as_ref()) };
         let guard = ManuallyDrop::new(guard);
@@ -396,14 +396,40 @@ impl Encoder for XqliteQueryResult<'_> {
     }
 }
 
-pub(crate) fn open(path: &str, flags: OpenFlags) -> rusqlite::Result<Connection> {
+pub(crate) fn open_connection(
+    path: String,
+    flags: OpenFlags,
+) -> Result<ResourceArc<XqliteConn>, XqliteError> {
+    on_large_stack(|| {
+        let read_only = flags.contains(OpenFlags::SQLITE_OPEN_READ_ONLY);
+        let opened = open(&path, flags).and_then(|conn| match read_only {
+            true => crate::nif::keep_read_only(conn),
+            false => Ok(conn),
+        });
+        handle_open_result(opened, path, read_only)
+    })
+    .flatten()
+}
+
+/// Opens a second connection for a call that already runs on the large stack: only such a
+/// call has a connection to give as `_held`.
+pub(crate) fn open_second_connection(
+    _held: &Connection,
+    path: &str,
+    flags: OpenFlags,
+) -> rusqlite::Result<Connection> {
+    open(path, flags)
+}
+
+#[expect(clippy::disallowed_methods)]
+fn open(path: &str, flags: OpenFlags) -> rusqlite::Result<Connection> {
     let conn = Connection::open_with_flags(path, flags)?;
     collect_scan_statistics(&conn, false)?;
     crate::limits::set_opening(&conn, None);
     Ok(conn)
 }
 
-pub(crate) fn handle_open_result(
+fn handle_open_result(
     open_result: Result<Connection, RusqliteError>,
     path: String,
     read_only: bool,
@@ -472,9 +498,14 @@ pub(crate) fn handle_open_result(
 }
 
 pub(crate) fn close_connection(handle: &ResourceArc<XqliteConn>) -> Result<(), XqliteError> {
-    let mut conn_guard = handle.lock_conn()?;
+    release_on_any_stack(|| handle.lock_conn(|slot| drain_and_close_connection(handle, slot?)))
+}
 
-    match conn_guard.as_ref() {
+fn drain_and_close_connection(
+    handle: &XqliteConn,
+    slot: &mut Option<Connection>,
+) -> Result<(), XqliteError> {
+    match slot.as_ref() {
         // Second close is a no-op: the first one emptied the registry.
         None => Ok(()),
         Some(conn) => {
@@ -482,9 +513,27 @@ pub(crate) fn close_connection(handle: &ResourceArc<XqliteConn>) -> Result<(), X
             // other thread is inside a `sqlite3_*` call on this handle, and
             // every registered cell holds null or a handle opened on it.
             unsafe { handle.release_children(conn.handle())? };
-            free_handle(&mut conn_guard)
+            free_handle(slot)
         }
     }
+}
+
+/// Runs a call that only releases, on the thread's own stack when the system refuses it a
+/// large one: it compiles no SQL, and a caller must always be able to release.
+fn release_on_any_stack<R>(release: impl Fn() -> R) -> R {
+    on_large_stack(&release).unwrap_or_else(|_refused| release())
+}
+
+/// Hands `call`, which only releases, the raw handle with the connection Mutex held; it is
+/// null once the connection is closed.
+pub(crate) fn release_handle_under_lock<R>(
+    handle: &XqliteConn,
+    call: impl Fn(Result<*mut ffi::sqlite3, XqliteError>) -> R,
+) -> R {
+    // SAFETY: the pointer is only read here, and the Mutex stays held for `call`.
+    let db = |conn: &Connection| unsafe { conn.handle() };
+    let db = |slot: &mut Option<Connection>| slot.as_ref().map_or(std::ptr::null_mut(), db);
+    release_on_any_stack(|| handle.lock_conn(|slot| call(slot.map(db))))
 }
 
 /// Runs `sqlite3_close` and answers its result: dropping the `Connection`
@@ -574,12 +623,23 @@ pub(crate) fn with_conn<F, R>(
 where
     F: FnOnce(&Connection) -> Result<R, XqliteError>,
 {
+    with_conn_or_error(handle, |conn| {
+        let conn = conn?;
+        rearm_and_judge(conn, handle, || func(conn))
+    })
+}
+
+/// Calls `call` on the large stack, the connection Mutex held, with the open connection or
+/// with why there is none: it is closed, or its Mutex is poisoned.
+#[inline]
+pub(crate) fn with_conn_or_error<R>(
+    handle: &XqliteConn,
+    call: impl FnOnce(Result<&Connection, XqliteError>) -> Result<R, XqliteError>,
+) -> Result<R, XqliteError> {
     on_large_stack(|| {
-        let conn_guard = handle.lock_conn()?;
-        match conn_guard.as_ref() {
-            Some(conn) => rearm_and_judge(conn, handle, || func(conn)),
-            None => Err(XqliteError::ConnectionClosed),
-        }
+        handle.lock_conn(|slot| {
+            call(slot.and_then(|slot| slot.as_ref().ok_or(XqliteError::ConnectionClosed)))
+        })
     })
     .flatten()
 }
@@ -592,15 +652,15 @@ pub(crate) fn with_conn_mut<F, R>(
 where
     F: FnOnce(&mut Connection) -> Result<R, XqliteError>,
 {
-    let mut conn_guard = handle.lock_conn()?;
-    match conn_guard.as_mut() {
-        Some(conn) => {
+    on_large_stack(|| {
+        handle.lock_conn(|slot| {
+            let conn = slot?.as_mut().ok_or(XqliteError::ConnectionClosed)?;
             busy_handler::rearm(conn, handle)?;
             let result = func(conn);
             judge(conn, handle, result)
-        }
-        None => Err(XqliteError::ConnectionClosed),
-    }
+        })
+    })
+    .flatten()
 }
 
 #[cfg(test)]
@@ -742,9 +802,15 @@ mod tests {
     #[test]
     fn a_panic_as_a_hold_ends_releases_the_lock() {
         let handle = open_handle();
-        let hold = handle.lock_conn().expect("an unpoisoned lock");
-        queue_panicking_release(&handle, hold.as_ref().expect("an open connection"));
-        assert!(catch_unwind(AssertUnwindSafe(|| drop(hold))).is_err());
+        let mut queued = false;
+        let hold = || {
+            handle.lock_conn(|slot| {
+                let slot = slot.expect("an unpoisoned lock");
+                queue_panicking_release(&handle, slot.as_ref().expect("an open connection"));
+                queued = true;
+            })
+        };
+        assert!(catch_unwind(AssertUnwindSafe(hold)).is_err() && queued);
         let next = handle.conn.try_lock();
         assert!(matches!(next, Err(TryLockError::Poisoned(_))));
     }

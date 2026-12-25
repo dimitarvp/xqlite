@@ -19,7 +19,7 @@ pub(crate) struct XqliteSession {
     // via transmute at construction.
     //
     // Lifetime is NOT the same as exclusion. Every `sqlite3session_*` call
-    // goes through `with_session`/`with_session_mut`/`close` or a queued
+    // goes through `with_session`/`close` or a queued
     // session's release, which hold the *connection* Mutex (or own the
     // `Connection`) for the whole duration of the raw call. The
     // per-session Mutex only provides interior mutability and guards the
@@ -75,30 +75,17 @@ impl std::fmt::Debug for OrphanSession {
 /// use-after-free. So we delete ONLY while the connection is still open; on a
 /// closed or poisoned connection we leak the (small) session object instead.
 pub(crate) fn close(session_handle: &XqliteSession) -> Result<(), XqliteError> {
-    let conn_lock = session_handle.conn_resource_arc.lock_conn();
-    // Recover the per-session guard even if poisoned: the session MUST be torn
-    // down here (leak-or-delete), never left for the field's default `Drop` to
-    // delete without the connection lock.
-    let mut session_guard = match session_handle.session.lock() {
-        Ok(g) => g,
-        Err(p) => p.into_inner(),
-    };
-    let Some(session) = session_guard.take() else {
-        return Ok(());
-    };
-    match conn_lock {
-        Ok(ref conn_guard) if conn_guard.is_some() => {
-            // `sqlite3session_delete` runs under the held connection Mutex.
-            drop(session);
-            Ok(())
-        }
-        _ => {
+    connection::release_handle_under_lock(&session_handle.conn_resource_arc, |db| {
+        let session_lock = session_handle.session.lock();
+        let session = session_lock.unwrap_or_else(PoisonError::into_inner).take();
+        match db {
+            Ok(db) if !db.is_null() => drop(session),
             // Connection closed (db already freed) or lock poisoned: leak the
             // session rather than dereference a freed db.
-            std::mem::forget(session);
-            Ok(())
+            _ => std::mem::forget(session),
         }
-    }
+        Ok(())
+    })
 }
 
 #[inline]
@@ -107,49 +94,15 @@ pub(crate) fn with_session<F, R>(
     func: F,
 ) -> Result<R, XqliteError>
 where
-    F: FnOnce(&Session<'static>) -> Result<R, XqliteError>,
-{
-    // Raw-handle locking rule: every `sqlite3session_*` call must hold the
-    // connection Mutex. Acquire it first (order conn -> session, matching
-    // `close`), prove the connection open, then take the per-session guard.
-    let conn_guard = session_handle.conn_resource_arc.lock_conn()?;
-    let conn = conn_guard.as_ref().ok_or(XqliteError::ConnectionClosed)?;
-    let guard = session_handle
-        .session
-        .lock()
-        .map_err(|e| XqliteError::LockError(e.to_string()))?;
-    match guard.as_ref() {
-        Some(session) => {
-            connection::rearm_and_judge(conn, &session_handle.conn_resource_arc, || {
-                func(session)
-            })
-        }
-        None => Err(XqliteError::ConnectionClosed),
-    }
-}
-
-#[inline]
-pub(crate) fn with_session_mut<F, R>(
-    session_handle: &ResourceArc<XqliteSession>,
-    func: F,
-) -> Result<R, XqliteError>
-where
     F: FnOnce(&mut Session<'static>) -> Result<R, XqliteError>,
 {
-    let conn_guard = session_handle.conn_resource_arc.lock_conn()?;
-    let conn = conn_guard.as_ref().ok_or(XqliteError::ConnectionClosed)?;
-    let mut guard = session_handle
-        .session
-        .lock()
-        .map_err(|e| XqliteError::LockError(e.to_string()))?;
-    match guard.as_mut() {
-        Some(session) => {
-            connection::rearm_and_judge(conn, &session_handle.conn_resource_arc, || {
-                func(session)
-            })
-        }
-        None => Err(XqliteError::ConnectionClosed),
-    }
+    connection::with_conn(&session_handle.conn_resource_arc, |_conn| {
+        let mut guard = session_handle
+            .session
+            .lock()
+            .map_err(|e| XqliteError::LockError(e.to_string()))?;
+        func(guard.as_mut().ok_or(XqliteError::ConnectionClosed)?)
+    })
 }
 
 #[inline]

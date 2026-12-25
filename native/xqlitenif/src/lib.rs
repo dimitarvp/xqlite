@@ -1,4 +1,5 @@
 #![deny(clippy::undocumented_unsafe_blocks)]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub(crate) mod atoms {
     rustler::atoms! {

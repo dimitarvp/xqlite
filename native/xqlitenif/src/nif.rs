@@ -36,8 +36,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn open(path: TextArg) -> Result<ResourceArc<XqliteConn>, XqliteError> {
-    let result = connection::open(path.as_str(), rusqlite::OpenFlags::default());
-    connection::handle_open_result(result, path.into_string(), false)
+    connection::open_connection(path.into_string(), rusqlite::OpenFlags::default())
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
@@ -46,8 +45,7 @@ fn open_in_memory(uri: TextArg) -> Result<ResourceArc<XqliteConn>, XqliteError> 
         ":memory:" => rusqlite::OpenFlags::default(),
         _ => rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_MEMORY,
     };
-    let result = connection::open(uri.as_str(), flags);
-    connection::handle_open_result(result, uri.into_string(), false)
+    connection::open_connection(uri.into_string(), flags)
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
@@ -55,8 +53,7 @@ fn open_readonly(path: TextArg) -> Result<ResourceArc<XqliteConn>, XqliteError> 
     let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
         | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
         | rusqlite::OpenFlags::SQLITE_OPEN_URI;
-    let result = connection::open(path.as_str(), flags).and_then(keep_read_only);
-    connection::handle_open_result(result, path.into_string(), true)
+    connection::open_connection(path.into_string(), flags)
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
@@ -65,15 +62,14 @@ fn open_in_memory_readonly(uri: TextArg) -> Result<ResourceArc<XqliteConn>, Xqli
         | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
         | rusqlite::OpenFlags::SQLITE_OPEN_MEMORY
         | rusqlite::OpenFlags::SQLITE_OPEN_URI;
-    let result = connection::open(uri.as_str(), flags).and_then(keep_read_only);
-    connection::handle_open_result(result, uri.into_string(), true)
+    connection::open_connection(uri.into_string(), flags)
 }
 
 /// Sets `query_only` on a read-only open whose main database SQLite still
 /// reports writable: a shared cache another connection opened read-write, or a
 /// URI whose `mode=memory` replaced the read-only flag. A private read-only
 /// connection keeps its TEMP tables.
-fn keep_read_only(conn: Connection) -> rusqlite::Result<Connection> {
+pub(crate) fn keep_read_only(conn: Connection) -> rusqlite::Result<Connection> {
     match conn.is_readonly(rusqlite::MAIN_DB)? {
         true => Ok(conn),
         false => conn.pragma_update(None, "query_only", 1).map(|()| conn),
@@ -82,8 +78,7 @@ fn keep_read_only(conn: Connection) -> rusqlite::Result<Connection> {
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn open_temporary() -> Result<ResourceArc<XqliteConn>, XqliteError> {
-    let result = connection::open("", rusqlite::OpenFlags::default());
-    connection::handle_open_result(result, "".to_string(), false)
+    connection::open_connection(String::new(), rusqlite::OpenFlags::default())
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
@@ -1259,8 +1254,6 @@ fn stream_fetch_impl<'a>(
     batch_size_term: Term<'a>,
     token_bools: Vec<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> Term<'a> {
-    use crate::stream::step_under_names;
-
     let create_and_encode_error = |env_closure: Env<'a>,
                                    final_provided_term: Term<'a>|
      -> Term<'a> {
@@ -1300,6 +1293,28 @@ fn stream_fetch_impl<'a>(
         }
     };
 
+    connection::with_conn_or_error(&stream_handle.conn_resource_arc, |conn| {
+        Ok(fetch_batch(
+            env,
+            &stream_handle,
+            conn,
+            batch_size,
+            token_bools,
+        ))
+    })
+    .unwrap_or_else(|refused_stack| (error(), refused_stack).encode(env))
+}
+
+/// The part of a fetch that runs in the lock hold of `with_conn_or_error`, which gives `conn`.
+fn fetch_batch<'a>(
+    env: Env<'a>,
+    stream_handle: &XqliteStream,
+    conn: Result<&Connection, XqliteError>,
+    batch_size: usize,
+    token_bools: Vec<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Term<'a> {
+    use crate::stream::step_under_names;
+
     // The connection is proven open before the statement pointer is read: a
     // connection that was closed finalized this stream on its way out, so a
     // null pointer alone can no longer tell an exhausted stream from a closed
@@ -1312,24 +1327,14 @@ fn stream_fetch_impl<'a>(
     let mut fetched_rows: Vec<Vec<Term<'a>>> = Vec::new();
     let mut stream_definitively_exhausted = false;
 
-    let conn_lock_guard = match stream_handle.conn_resource_arc.conn.lock() {
-        Ok(guard) => connection::ConnGuard::new(&stream_handle.conn_resource_arc, guard),
-        Err(p_err_conn) => {
-            // SAFETY: `p_err_conn` still holds the guard. The registry result is dropped: the
-            // poisoning is what the caller has to hear about.
-            let _ = unsafe { finalize_stream_stmt_locked(&stream_handle) };
-            return (
-                error(),
-                XqliteError::LockError(format!(
-                    "XqliteConn Mutex poisoned for db_handle: {p_err_conn:?}"
-                )),
-            )
-                .encode(env);
+    let conn_ref = match conn {
+        Ok(conn) => conn,
+        Err(closed_or_poisoned) => {
+            // SAFETY: the Mutex is held, a poisoned one too, and a closed connection left the
+            // cell null. The registry result is dropped: the caller has to hear about `conn`.
+            let _ = unsafe { finalize_stream_stmt_locked(stream_handle) };
+            return (error(), closed_or_poisoned).encode(env);
         }
-    };
-    let conn_ref = match conn_lock_guard.as_ref() {
-        Some(conn) => conn,
-        None => return (error(), XqliteError::ConnectionClosed).encode(env),
     };
 
     // An earlier batch ended on a step error after handing back the rows it
@@ -1345,18 +1350,17 @@ fn stream_fetch_impl<'a>(
     let db_handle_for_errors = unsafe { conn_ref.handle() };
 
     let stmt_ptr = stream_handle.atomic_raw_stmt.load(Ordering::Acquire);
-    // SAFETY: conn_lock_guard is held, and a non-null pointer is this stream's
+    // SAFETY: the connection Mutex is held, and a non-null pointer is this stream's
     // live statement.
     let fresh = !stmt_ptr.is_null() && unsafe { ffi::sqlite3_stmt_busy(stmt_ptr) } == 0;
     if fresh && let Err(cancelled) = cancel_if_signalled(&token_bools) {
-        // SAFETY: conn_lock_guard is held. The registry result is dropped: a
+        // SAFETY: the connection Mutex is held. The registry result is dropped: a
         // cancelled fetch closes the stream, as a cancelled step does below.
-        let _ = unsafe { finalize_stream_stmt_locked(&stream_handle) };
+        let _ = unsafe { finalize_stream_stmt_locked(stream_handle) };
         return (error(), cancelled).encode(env);
     }
 
-    // SAFETY: the declaration order is load-bearing. Rust drops locals in
-    // reverse declaration order, so declaring the guard after conn_lock_guard
+    // The progress guard is a local of this function, whose return
     // drops it while the connection Mutex is still held, which is the guard's
     // contract: HookList frees the old subscriber vector right after its
     // atomic swap, while the C progress callback reads that vector without a
@@ -1378,7 +1382,7 @@ fn stream_fetch_impl<'a>(
                 }
 
                 // SAFETY: current_stmt_ptr was loaded non-null from the AtomicPtr
-                // above. conn_lock_guard is held, so the db_handle is valid for
+                // above. The connection Mutex is held, so the db_handle is valid for
                 // error reporting.
                 match unsafe {
                     step_under_names(
@@ -1394,10 +1398,10 @@ fn stream_fetch_impl<'a>(
                     }
                     Ok(None) => {
                         stream_definitively_exhausted = true;
-                        // SAFETY: conn_lock_guard is held for the whole loop. The
+                        // SAFETY: the connection Mutex is held for the whole loop. The
                         // registry result is dropped: the caller is being told the
                         // stream is done, which is the answer that matters here.
-                        let _ = unsafe { finalize_stream_stmt_locked(&stream_handle) };
+                        let _ = unsafe { finalize_stream_stmt_locked(stream_handle) };
                         break;
                     }
                     // A busy answer before any row of the run is answered at once
@@ -1410,14 +1414,14 @@ fn stream_fetch_impl<'a>(
                     // answered at once and its batch's rows go with it.
                     Err(e) => {
                         let unread = fresh && fetched_rows.is_empty();
-                        // SAFETY: conn_lock_guard is held and current_stmt_ptr is live.
+                        // SAFETY: the connection Mutex is held and current_stmt_ptr is live.
                         let e = unsafe { statement::busy_step(e, current_stmt_ptr, unread) };
                         if unread && matches!(e, XqliteError::DatabaseBusy { .. }) {
                             return Err(e);
                         }
                         stream_definitively_exhausted = true;
-                        // SAFETY: conn_lock_guard is held for the whole loop.
-                        let e = match unsafe { finalize_stream_stmt_locked(&stream_handle) } {
+                        // SAFETY: the connection Mutex is held for the whole loop.
+                        let e = match unsafe { finalize_stream_stmt_locked(stream_handle) } {
                             Ok(()) | Err(XqliteError::LockError(_)) => e,
                             // SAFETY: not idle, so the finalized statement is never touched.
                             Err(end) => unsafe { statement::busy_step(end, stmt_ptr, false) },
@@ -1787,7 +1791,8 @@ fn judge_image(conn: &Connection, bytes: &[u8], read_only: bool) -> Result<(), X
             code: ffi::SQLITE_NOTADB,
         });
     }
-    let mut scratch = connection::open(":memory:", rusqlite::OpenFlags::default())?;
+    let mut scratch =
+        connection::open_second_connection(conn, ":memory:", rusqlite::OpenFlags::default())?;
     crate::limits::set_opening(&scratch, Some(conn));
     scratch
         .deserialize("main", rollback_image(bytes)?, true)
@@ -2084,7 +2089,7 @@ fn session_attach<'a>(
     session_handle: ResourceArc<XqliteSession>,
     table: NameOrAll,
 ) -> Term<'a> {
-    let result = session::with_session_mut(&session_handle, |s| {
+    let result = session::with_session(&session_handle, |s| {
         match table.as_deref() {
             Some(name) => s.attach(Some(name))?,
             None => s.attach(None::<&str>)?,
@@ -2099,7 +2104,7 @@ fn session_changeset<'a>(
     env: Env<'a>,
     session_handle: ResourceArc<XqliteSession>,
 ) -> Term<'a> {
-    let result = session::with_session_mut(&session_handle, |s| {
+    let result = session::with_session(&session_handle, |s| {
         let mut output = Vec::new();
         s.changeset_strm(&mut output)?;
         session::to_owned_binary(&output, "changeset")
@@ -2112,7 +2117,7 @@ fn session_changeset<'a>(
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn session_patchset<'a>(env: Env<'a>, session_handle: ResourceArc<XqliteSession>) -> Term<'a> {
-    let result = session::with_session_mut(&session_handle, |s| {
+    let result = session::with_session(&session_handle, |s| {
         let mut output = Vec::new();
         s.patchset_strm(&mut output)?;
         session::to_owned_binary(&output, "patchset")

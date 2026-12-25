@@ -241,19 +241,13 @@ pub(crate) fn close(blob_handle: &XqliteBlob) -> Result<(), XqliteError> {
     if blob_handle.blob.load(Ordering::Acquire).is_null() {
         Ok(())
     } else {
-        let conn_guard = blob_handle.conn_resource_arc.lock_conn()?;
+        let conn = &blob_handle.conn_resource_arc;
         let child = ChildHandle::Blob(Arc::clone(&blob_handle.blob));
-        // SAFETY: the connection Mutex is held for the whole release, so no
-        // concurrent `sqlite3_*` runs on this db, and the cell holds a blob
-        // opened on it.
-        unsafe {
-            let db = conn_guard
-                .as_ref()
-                .map_or(std::ptr::null_mut(), |conn| conn.handle());
-            blob_handle
-                .conn_resource_arc
-                .release_child(&child, db, true)
-        }
+        connection::release_handle_under_lock(conn, |db| {
+            // SAFETY: the connection Mutex is held for the whole release, and the cell
+            // holds null or a blob opened on this connection.
+            unsafe { conn.release_child(&child, db?, true) }
+        })
     }
 }
 
@@ -271,17 +265,14 @@ fn with_live_blob<F, R>(blob_handle: &ResourceArc<XqliteBlob>, f: F) -> Result<R
 where
     F: FnOnce(*mut ffi::sqlite3_blob, *mut ffi::sqlite3) -> Result<R, XqliteError>,
 {
-    let guard = blob_handle.conn_resource_arc.lock_conn()?;
-    let conn = guard.as_ref().ok_or(XqliteError::ConnectionClosed)?;
-
-    let ptr = blob_handle.blob.load(Ordering::Acquire);
-    if ptr.is_null() {
-        return Err(XqliteError::BlobClosed);
-    }
-    // SAFETY: `handle()` only extracts the raw `sqlite3*`; `guard` keeps the
-    // Connection alive (and exclusively ours) for the whole duration of `f`.
-    let db = unsafe { conn.handle() };
-    f(ptr, db)
+    connection::with_conn_or_error(&blob_handle.conn_resource_arc, |conn| {
+        // SAFETY: `handle()` only extracts the raw `sqlite3*`, ours while the Mutex is held.
+        let db = unsafe { conn?.handle() };
+        match blob_handle.blob.load(Ordering::Acquire) {
+            ptr if ptr.is_null() => Err(XqliteError::BlobClosed),
+            ptr => f(ptr, db),
+        }
+    })
 }
 
 /// `with_live_blob` plus the value's size, once a zero-length read shows the handle

@@ -1,4 +1,4 @@
-use crate::connection::{ChildHandle, Orphan, XqliteConn};
+use crate::connection::{self, ChildHandle, Orphan, XqliteConn};
 use crate::error::XqliteError;
 use crate::release;
 use crate::util::{
@@ -89,7 +89,7 @@ impl XqliteStream {
 pub(crate) fn take_and_finalize_raw(
     atomic_raw_stmt: &Arc<AtomicPtr<ffi::sqlite3_stmt>>,
     conn_resource_arc: &ResourceArc<XqliteConn>,
-    answer_end: impl FnOnce() -> bool,
+    answer_end: impl Fn() -> bool,
 ) -> Result<(), XqliteError> {
     // A null cell means the statement is already gone — finalized by an
     // earlier call, by the stream's own exhaustion, or by the connection's
@@ -97,15 +97,12 @@ pub(crate) fn take_and_finalize_raw(
     if atomic_raw_stmt.load(Ordering::Acquire).is_null() {
         Ok(())
     } else {
-        let _conn_guard = conn_resource_arc.lock_conn()?;
         let child = ChildHandle::Stmt(Arc::clone(atomic_raw_stmt));
-        // SAFETY: the connection Mutex is held for the whole release, so no
-        // other thread is inside a `sqlite3_*` call on this connection, and
-        // the cell holds a statement prepared on it.
-        unsafe {
-            let db = ffi::sqlite3_db_handle(atomic_raw_stmt.load(Ordering::Acquire));
-            conn_resource_arc.release_child(&child, db, answer_end())
-        }
+        connection::release_handle_under_lock(conn_resource_arc, |db| {
+            // SAFETY: the connection Mutex is held for the whole release, and the cell
+            // holds null or a statement prepared on this connection.
+            unsafe { conn_resource_arc.release_child(&child, db?, answer_end()) }
+        })
     }
 }
 

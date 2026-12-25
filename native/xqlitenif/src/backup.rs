@@ -25,7 +25,7 @@ pub(crate) fn backup_to(
     on_step: impl FnMut(Option<(c_int, c_int)>, Atom),
 ) -> Result<(), XqliteError> {
     cancel_if_signalled(tokens)?;
-    let mut dst = open_file(dest_path, OpenFlags::default())?;
+    let mut dst = open_file(conn, dest_path, OpenFlags::default())?;
     let backup = Backup::new_with_names(conn, db_name, &mut dst, "main")?;
     run(&backup, pages, tokens, on_step)
 }
@@ -50,7 +50,7 @@ pub(crate) fn restore_from(
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
         | OpenFlags::SQLITE_OPEN_NO_MUTEX
         | OpenFlags::SQLITE_OPEN_URI;
-    let src = open_file(src_path, flags)?;
+    let src = open_file(conn, src_path, flags)?;
     crate::limits::set_opening(&src, Some(conn));
     // One read transaction, so no other connection changes the journal mode before the copy.
     src.execute_batch("BEGIN")?;
@@ -102,7 +102,8 @@ fn rollback_copy(mut src: Connection, pages: i64) -> Result<Connection, XqliteEr
         .serialize("main")
         .and_then(|image| crate::nif::rollback_image(&image))
         .map_err(|_| crate::nif::serialize_failure(&src, pages))?;
-    let mut copy = crate::connection::open(":memory:", OpenFlags::default())?;
+    let mut copy =
+        crate::connection::open_second_connection(&src, ":memory:", OpenFlags::default())?;
     copy.deserialize("main", image, true)?;
     Ok(copy)
 }
@@ -112,15 +113,23 @@ fn rollback_copy(mut src: Connection, pages: i64) -> Result<Connection, XqliteEr
 /// rejects a name SQLite gives no file for — `""`, `:memory:` or another
 /// in-memory name, which it opens as a new empty database — with
 /// `SQLITE_CANTOPEN`.
-fn open_file(path: &str, flags: OpenFlags) -> Result<Connection, XqliteError> {
-    let conn = crate::connection::open(path, flags).map_err(|err| match err {
-        rusqlite::Error::SqliteFailure(ffi_err, message) => XqliteError::CannotOpenDatabase {
-            path: path.to_string(),
-            code: ffi_err.extended_code.get(),
-            message: message.unwrap_or_else(|| ffi_err.to_string()),
+fn open_file(
+    held: &Connection,
+    path: &str,
+    flags: OpenFlags,
+) -> Result<Connection, XqliteError> {
+    let conn = crate::connection::open_second_connection(held, path, flags).map_err(
+        |err| match err {
+            rusqlite::Error::SqliteFailure(ffi_err, message) => {
+                XqliteError::CannotOpenDatabase {
+                    path: path.to_string(),
+                    code: ffi_err.extended_code.get(),
+                    message: message.unwrap_or_else(|| ffi_err.to_string()),
+                }
+            }
+            other => XqliteError::from(other),
         },
-        other => XqliteError::from(other),
-    })?;
+    )?;
     conn.busy_timeout(Duration::ZERO)?;
     if conn.path().is_none_or(str::is_empty) {
         return Err(XqliteError::CannotOpenDatabase {
@@ -194,7 +203,9 @@ mod tests {
         let name = format!("xqlite_copy_statistics_{}.db", std::process::id());
         let path = std::env::temp_dir().join(name);
         let path = path.to_str().expect("a UTF-8 path");
-        let conn = super::open_file(path, super::OpenFlags::default()).expect("an open file");
+        let held = super::Connection::open_in_memory().expect("an open connection");
+        let conn = super::open_file(&held, path, super::OpenFlags::default());
+        let conn = conn.expect("an open file");
         let collecting = conn.db_config(SQLITE_DBCONFIG_STMT_SCANSTATUS);
         drop(conn);
         std::fs::remove_file(path).expect("a removed file");

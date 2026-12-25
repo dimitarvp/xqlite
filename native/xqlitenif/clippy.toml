@@ -1,3 +1,14 @@
 # Private `unsafe fn`s need a `# Safety` section too (clippy's
 # missing_safety_doc covers only public items by default).
 check-private-items = true
+
+# A connection is opened on the large stack: through `connection.rs:open_connection` or
+# `connection.rs:open_second_connection`.
+disallowed-methods = [
+    "rusqlite::Connection::open",
+    "rusqlite::Connection::open_in_memory",
+    "rusqlite::Connection::open_with_flags",
+    "rusqlite::Connection::open_with_flags_and_vfs",
+    "rusqlite::Connection::open_in_memory_with_flags",
+    "rusqlite::Connection::open_in_memory_with_flags_and_vfs",
+]

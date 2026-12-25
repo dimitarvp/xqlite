@@ -490,19 +490,14 @@ impl XqliteStatement {
     where
         F: FnOnce(*mut ffi::sqlite3_stmt, *mut ffi::sqlite3) -> Result<R, XqliteError>,
     {
-        let guard = self.conn_resource_arc.lock_conn()?;
-        let conn = guard.as_ref().ok_or(XqliteError::ConnectionClosed)?;
-
-        let ptr = self.atomic_raw_stmt.load(Ordering::Acquire);
-        if ptr.is_null() {
-            return Err(XqliteError::StatementFinalized);
-        }
-
-        // SAFETY: handle() only extracts the raw sqlite3*; `guard` keeps the
-        // Connection alive (and the connection exclusively ours) for the
-        // whole duration of `f`.
-        let db = unsafe { conn.handle() };
-        connection::rearm_and_judge(conn, &self.conn_resource_arc, || f(ptr, db))
+        connection::with_conn(&self.conn_resource_arc, |conn| {
+            // SAFETY: handle() only extracts the raw sqlite3*, ours while the Mutex is held.
+            let db = unsafe { conn.handle() };
+            match self.atomic_raw_stmt.load(Ordering::Acquire) {
+                ptr if ptr.is_null() => Err(XqliteError::StatementFinalized),
+                ptr => f(ptr, db),
+            }
+        })
     }
 }
 
