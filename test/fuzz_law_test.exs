@@ -37,7 +37,10 @@ defmodule Xqlite.FuzzLawTest do
 
   setup do
     scratch =
-      Path.join(System.tmp_dir!(), "xqlite_fuzz_#{:erlang.unique_integer([:positive])}")
+      Path.join(
+        System.tmp_dir!(),
+        "xqlite_fuzz_#{System.pid()}_#{:erlang.unique_integer([:positive])}"
+      )
 
     File.mkdir_p!(scratch)
     on_exit(fn -> File.rm_rf(scratch) end)

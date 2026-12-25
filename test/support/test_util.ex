@@ -20,7 +20,7 @@ defmodule Xqlite.TestUtil do
     path =
       Path.join(
         System.tmp_dir!(),
-        "xqlite_#{kind}_#{:erlang.unique_integer([:positive])}.db"
+        "xqlite_#{kind}_#{System.pid()}_#{:erlang.unique_integer([:positive])}.db"
       )
 
     ExUnit.Callbacks.on_exit(fn ->

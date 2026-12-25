@@ -47,7 +47,7 @@ defmodule Xqlite.PanicStrategyScriptTest do
   # its family names its own tools when none of them is on the machine. The
   # file only has to exist and be named like a DLL; nothing reads it here.
   test "a missing tool for the Windows library family names that family's tools" do
-    library = Path.join(System.tmp_dir!(), "xqlite_family_probe.dll")
+    library = Path.join(System.tmp_dir!(), "xqlite_family_probe_#{System.pid()}.dll")
     File.write!(library, "not a library, only a name")
     on_exit(fn -> File.rm(library) end)
 
