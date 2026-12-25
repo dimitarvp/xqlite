@@ -76,13 +76,12 @@ defmodule Xqlite.PanicStrategyScriptTest do
     tool = System.find_executable("elixir")
     assert is_binary(tool)
 
-    elf = {"xqlite_elf_probe.so", <<0x7F, "ELF">>, "-D -u"}
-    mach_o = {"xqlite_mach_o_probe.so", <<0xCF, 0xFA, 0xED, 0xFE>>, "-u"}
+    elf = {"elf_probe", <<0x7F, "ELF">>, "-D -u"}
+    mach_o = {"mach_o_probe", <<0xCF, 0xFA, 0xED, 0xFE>>, "-u"}
 
     for {name, first_bytes, arguments} <- [elf, mach_o] do
-      library = Path.join(System.tmp_dir!(), name)
+      library = Xqlite.TestUtil.tmp_db_path("#{name}_#{System.pid()}")
       File.write!(library, first_bytes)
-      on_exit(fn -> File.rm(library) end)
 
       assert {output, 1} = run([library], [{"XQLITE_SYMBOL_TOOL", tool}])
       assert output =~ "#{tool} #{arguments} #{library}"

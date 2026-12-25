@@ -1,13 +1,9 @@
 defmodule Xqlite.DeepSqlLimitLawTest do
   @moduledoc """
-  SQLite runs SQL with recursive C code on a VM thread's small stack, and SQL deep enough
-  ends the VM. So every connection opens with four of SQLite's limits lowered.
-
-  The laws: a shape past its limit, at any size, answers SQLite's own error and the
-  connection answers the next query; up to the limit the shape works. The open option
+  Every connection opens with four of SQLite's limits lowered, and the open option
   `:limits` sets and refuses what `Xqlite.put_limit/3` does.
 
-  Where the first law breaks, this file's VM ends and no test reports.
+  `Xqlite.NIF.DeepSqlLawTest` holds the laws of SQL up to the limits and past them.
   """
 
   use ExUnit.Case, async: true
@@ -27,22 +23,21 @@ defmodule Xqlite.DeepSqlLimitLawTest do
     like_pattern_length: 2000
   }
 
-  # Each shape with the largest size that works and a size well past the one that,
-  # at SQLite's own limits, ends the VM.
+  # Each shape with the largest size that works.
   @shapes [
-    compound_select: {120, 700},
-    added_terms: {200, 1000},
-    nested_calls: {199, 900},
-    or_conditions: {199, 1800},
-    generated_columns: {200, 460},
-    linked_triggers: {100, 300},
-    like_pattern: {1000, 6800}
+    compound_select: 120,
+    added_terms: 200,
+    nested_calls: 199,
+    or_conditions: 199,
+    generated_columns: 200,
+    linked_triggers: 100,
+    like_pattern: 1000
   ]
 
   for_each_opener "deep SQL" do
     setup %{conn: conn} do
       links =
-        Enum.map_join(1..300, fn n ->
+        Enum.map_join(1..101, fn n ->
           "CREATE TABLE link_#{n} (x); CREATE TRIGGER fire_#{n} AFTER INSERT ON link_#{n} " <>
             "BEGIN INSERT INTO link_#{n - 1} VALUES (1); END;"
         end)
@@ -55,7 +50,7 @@ defmodule Xqlite.DeepSqlLimitLawTest do
 
     test "the anchor: a shape works at its limit and answers an error one past it",
          %{conn: conn} do
-      for {shape, {most, _high}} <- @shapes do
+      for {shape, most} <- @shapes do
         assert {:ok, _} = run(conn, shape, most)
         assert {:error, {:sqlite_failure, %{code: 1}}} = run(conn, shape, most + 1)
       end
@@ -65,28 +60,6 @@ defmodule Xqlite.DeepSqlLimitLawTest do
       for {levels, valid} <- [{1000, 1}, {1001, 0}] do
         json = String.duplicate("[", levels) <> String.duplicate("]", levels)
         assert {:ok, %{rows: [[^valid]]}} = Xqlite.query(conn, "SELECT json_valid(?1)", [json])
-      end
-    end
-
-    property "a shape past its limit answers an error and the connection lives",
-             %{conn: conn} do
-      check all(
-              {shape, {most, high}} <- member_of(@shapes),
-              size <- integer((most + 1)..high),
-              max_runs: 2000
-            ) do
-        assert {:error, {:sqlite_failure, %{code: 1}}} = run(conn, shape, size)
-        assert {:ok, %{rows: [[1]]}} = Xqlite.query(conn, "SELECT x FROM one")
-      end
-    end
-
-    property "a shape up to its limit works", %{conn: conn} do
-      check all(
-              {shape, {most, _high}} <- member_of(@shapes),
-              size <- integer(1..most),
-              max_runs: 2000
-            ) do
-        assert {:ok, _} = run(conn, shape, size)
       end
     end
   end
