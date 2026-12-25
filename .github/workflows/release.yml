@@ -104,6 +104,13 @@ jobs:
             exit 1
           fi
 
+      # GitHub has no riscv64 runner: `cross`, which the build step installed,
+      # runs the tests under QEMU.
+      - name: Rust tests under emulation
+        if: matrix.job.target == 'riscv64gc-unknown-linux-gnu'
+        working-directory: native/xqlitenif
+        run: cross test --release --target ${{ matrix.job.target }}
+
       - name: Artifact upload
         uses: actions/upload-artifact@v4
         with:

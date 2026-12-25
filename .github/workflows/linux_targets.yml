@@ -1,0 +1,139 @@
+name: Xqlite Linux targets
+
+env:
+  XQLITE_BUILD: "true"
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  # The steps are those of the "Tests" job in ci.yml: change both together.
+  test_aarch64_glibc:
+    name: Tests - aarch64-unknown-linux-gnu
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Elixir
+        id: beam
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20"
+          otp-version: "29"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+
+      # `runner.os` is "Linux" on x86_64 too: without `runner.arch` this job
+      # would restore the x86_64 library that ci.yml built.
+      - name: Restore Elixir dependencies cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            deps
+            _build
+            priv/native
+          key: v0-elixir-test-${{ runner.os }}-${{ runner.arch }}-otp-${{ steps.beam.outputs.otp-version }}-elixir-${{ steps.beam.outputs.elixir-version }}-mix-${{ hashFiles('**/mix.lock') }}
+          restore-keys: |
+            v0-elixir-test-${{ runner.os }}-${{ runner.arch }}-otp-${{ steps.beam.outputs.otp-version }}-elixir-${{ steps.beam.outputs.elixir-version }}-mix-
+
+      - name: Restore Rust (Cargo) cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/xqlitenif
+          prefix-key: "v0-rust-test-${{ runner.os }}-${{ runner.arch }}-otp-${{ steps.beam.outputs.otp-version }}"
+
+      - name: Install Elixir dependencies
+        run: mix deps.get
+
+      - name: Compile project (includes NIF)
+        run: mix compile
+
+      - name: Run tests
+        run: mix test.seq
+
+      - name: Rust tests
+        working-directory: native/xqlitenif
+        run: cargo test
+
+  # release.yml runs on tags only. This runs its riscv64 test every night, on the
+  # same runner with the same `cross`: change both together.
+  test_riscv64:
+    name: Tests - riscv64gc-unknown-linux-gnu
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Add Rust target
+        run: rustup target add riscv64gc-unknown-linux-gnu
+
+      - name: Install cross
+        run: cargo install cross --git https://github.com/cross-rs/cross
+
+      - name: Rust tests under emulation
+        working-directory: native/xqlitenif
+        run: cross test --release --target riscv64gc-unknown-linux-gnu
+
+  # On arm64 the runner cannot run a JavaScript action inside an Alpine
+  # container, so `container:` is out: checkout and cache stay on the host.
+  test_musl:
+    name: Tests - ${{ matrix.job.target }}
+    runs-on: ${{ matrix.job.os }}
+    timeout-minutes: 30
+    env:
+      # The newest Elixir and OTP pair of ci.yml: move both together.
+      IMAGE: hexpm/elixir:1.20.5-erlang-29.2.1-alpine-3.25.1
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - { target: x86_64-unknown-linux-musl,  os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Restore build cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            deps
+            _build
+            priv/native
+            native/xqlitenif/target
+            ~/.cargo/registry
+          key: v0-musl-${{ runner.arch }}-${{ env.IMAGE }}-${{ hashFiles('**/mix.lock', 'native/xqlitenif/Cargo.lock') }}
+          restore-keys: |
+            v0-musl-${{ runner.arch }}-${{ env.IMAGE }}-
+
+      - name: Run tests and Rust tests in Alpine
+        run: |
+          docker run --rm --env XQLITE_BUILD \
+            --volume "${PWD}:/work" --workdir /work \
+            --volume "${HOME}/.cargo/registry:/root/.cargo/registry" \
+            "${IMAGE}" sh -euc '
+              apk add --no-cache build-base clang-libclang linux-headers rustup util-linux-misc
+              rustup-init -y --profile minimal
+              . /root/.cargo/env
+              mix local.hex --force
+              mix local.rebar --force
+              mix deps.get
+              mix compile
+              mix test.seq
+              cd native/xqlitenif
+              cargo test
+            '
