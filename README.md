@@ -31,12 +31,12 @@ For Ecto, see [xqlite_ecto3](https://github.com/dimitarvp/xqlite_ecto3), the ada
 ```elixir
 def deps do
   [
-    {:xqlite, "~> 0.16.0"}
+    {:xqlite, "~> 0.17.0"}
   ]
 end
 ```
 
-xqlite is pre-1.0, so its minor version carries breaking changes, and `~> 0.16.0` takes patch releases only. Each release of the Ecto adapter, xqlite_ecto3, pins one xqlite minor series, and its README names that series.
+xqlite is pre-1.0, so its minor version carries breaking changes, and `~> 0.17.0` takes patch releases only. Each release of the Ecto adapter, xqlite_ecto3, pins one xqlite minor series, and its README names that series.
 
 Precompiled binaries cover macOS (ARM and x86_64), Linux (ARM and x86_64 on glibc and musl, RISC-V on glibc) and Windows (x86_64), so these platforms need no Rust toolchain. The binaries are built for NIF version 2.17, which came with OTP 26 ([erl_nif.h](https://github.com/erlang/otp/blob/master/erts/emulator/beam/erl_nif.h)), so they load on OTP 26 or newer. xqlite needs Elixir 1.18 or newer and is tested from OTP 27 on: CI runs the tests on Linux, macOS and Windows with Elixir 1.18 on OTP 27, Elixir 1.19 on OTP 27 and 28, and Elixir 1.20 on OTP 27 to 29.
 
@@ -302,7 +302,7 @@ Currently: SQLite 3.55.0. `Xqlite.sqlite_version/0` returns the version at runti
 They are separate packages with separate native libraries. Do not open the same database file through both. xqlite links its own copy of SQLite, so the VM then holds two copies, and SQLite warns that two copies in one process can corrupt a database they both open, through POSIX advisory locks ([How To Corrupt An SQLite Database File](https://www.sqlite.org/howtocorrupt.html), "Multiple copies of SQLite linked into the same application").
 
 **Is the API stable?**
-xqlite is pre-1.0, so its minor version carries breaking changes. Pin `~> 0.16.0`, and read the [CHANGELOG](CHANGELOG.md) before you move to the next minor version. Report bugs and surprises as [GitHub issues](https://github.com/dimitarvp/xqlite/issues).
+xqlite is pre-1.0, so its minor version carries breaking changes. Pin `~> 0.17.0`, and read the [CHANGELOG](CHANGELOG.md) before you move to the next minor version. Report bugs and surprises as [GitHub issues](https://github.com/dimitarvp/xqlite/issues).
 
 **Does xqlite support telemetry and OpenTelemetry?**
 Yes, through `:telemetry`, switched on at compile time in your `config/config.exs`:
