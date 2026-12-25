@@ -11,6 +11,7 @@ defmodule Xqlite.OptionListLawTest do
   use ExUnitProperties
 
   import Xqlite.ConnCase
+  import Xqlite.TestUtil, only: [tmp_db_path: 1]
 
   @moduletag timeout: 300_000
 
@@ -103,6 +104,20 @@ defmodule Xqlite.OptionListLawTest do
   @ticking "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5000) " <>
              "SELECT count(*) FROM c"
 
+  test "the anchor: a :limits entry that is no pair, or a broken tail, opens no file" do
+    path = tmp_db_path("broken_limits")
+
+    for {limits, value} <- [
+          {[{:expr_depth, 5} | :tail], :tail},
+          {[{:expr_depth, 5} | nil], nil},
+          {[:expr_depth], :expr_depth}
+        ] do
+      expected = {:error, {:invalid_option, %{key: nil, value: value, reason: :not_a_pair}}}
+      assert expected == Xqlite.open(path, limits: limits)
+      refute File.exists?(path)
+    end
+  end
+
   for_each_opener "option lists" do
     test "the anchor: a misspelled key and a key given twice answer on every function",
          %{conn: conn} do
@@ -150,7 +165,8 @@ defmodule Xqlite.OptionListLawTest do
           value <- scale(term(), &min(&1, 6)),
           bad <- filter(scale(term(), &min(&1, 6)), &(not (is_list(&1) or match?({_, _}, &1)))),
           fault <-
-            member_of([:unknown_key, :duplicate_key, :not_a_pair, :broken_tail, :bare_term])
+            member_of(~w(unknown_key duplicate_key not_a_pair broken_tail bare_term
+                         limits_not_a_pair limits_broken_tail)a)
         ) do
       case fault do
         :unknown_key ->
@@ -171,6 +187,14 @@ defmodule Xqlite.OptionListLawTest do
 
         :bare_term ->
           {function, bad, %{key: nil, value: bad, reason: :not_a_pair}}
+
+        :limits_not_a_pair ->
+          limits = List.duplicate({key, value}, taken) ++ [bad | prefix]
+          {:open_in_memory, [limits: limits], %{key: nil, value: bad, reason: :not_a_pair}}
+
+        :limits_broken_tail ->
+          limits = {key, value} |> List.duplicate(taken) |> List.foldr(bad, &[&1 | &2])
+          {:open_in_memory, [limits: limits], %{key: nil, value: bad, reason: :not_a_pair}}
       end
     end
   end

@@ -820,7 +820,8 @@ defmodule Xqlite do
   end
 
   defp validate_open_opts(opts) do
-    with :ok <- judge_options(opts, Keyword.keys(@open_opts_schema.schema)) do
+    with :ok <- judge_options(opts, Keyword.keys(@open_opts_schema.schema)),
+         :ok <- judge_limits(opts[:limits]) do
       case NimbleOptions.validate(opts, @open_opts_schema) do
         {:ok, validated} ->
           check_open_values(validated, [])
@@ -830,6 +831,11 @@ defmodule Xqlite do
       end
     end
   end
+
+  defp judge_limits([{_category, _value} | rest]) when is_list(rest), do: judge_limits(rest)
+  defp judge_limits([{_category, _value} | tail]), do: invalid_option(nil, tail, :not_a_pair)
+  defp judge_limits([element | _rest]), do: invalid_option(nil, element, :not_a_pair)
+  defp judge_limits(_empty_or_no_list), do: :ok
 
   defp check_open_values([], checked), do: {:ok, checked}
 
