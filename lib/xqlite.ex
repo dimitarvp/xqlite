@@ -360,6 +360,8 @@ defmodule Xqlite do
                byte_size: non_neg_integer(),
                blob_size: non_neg_integer()
              }}
+          | {:cannot_allocate_stack,
+             %{byte_size: pos_integer(), os_code: integer(), message: String.t()}}
           | {:cannot_convert_atom_to_string, String.t()}
           | {:cannot_execute, String.t()}
           | {:cannot_execute_pragma,

@@ -24,6 +24,10 @@ rusqlite = { version = "0.44.0", features = [
 ] }
 rustler = { version = "0.39.0", default-features = false, features = ["nif_version_2_15"] }
 
+[target.'cfg(not(windows))'.dependencies]
+libc = "0.2"
+psm = "0.1.32"
+
 [features]
 default = ["nif_version_2_17"]
 nif_version_2_15 = ["rustler/nif_version_2_15"]

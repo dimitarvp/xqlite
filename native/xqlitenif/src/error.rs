@@ -377,6 +377,11 @@ pub(crate) enum XqliteError {
     MultipleStatements,
     NoStatement,
 
+    CannotAllocateStack {
+        byte_size: usize,
+        os_code: i32,
+        message: String,
+    },
     CannotOpenDatabase {
         path: String,
         code: i32,
@@ -724,6 +729,13 @@ impl Display for XqliteError {
             } => {
                 write!(f, "Authorization denied: {message}")
             }
+            XqliteError::CannotAllocateStack {
+                byte_size,
+                os_code: _,
+                message,
+            } => {
+                write!(f, "Cannot allocate a stack of {byte_size} bytes: {message}")
+            }
             XqliteError::CannotOpenDatabase {
                 path,
                 code,
@@ -1061,6 +1073,17 @@ impl Encoder for XqliteError {
             } => {
                 let map = code_and_message(env, extended_code, message);
                 tagged_map(env, atoms::authorization_denied(), map)
+            }
+            XqliteError::CannotAllocateStack {
+                byte_size,
+                os_code,
+                message,
+            } => {
+                let map = map_new(env)
+                    .map_put(atoms::byte_size(), byte_size)
+                    .and_then(|map| map.map_put(atoms::os_code(), os_code))
+                    .and_then(|map| map.map_put(atoms::message(), message));
+                tagged_map(env, atoms::cannot_allocate_stack(), map)
             }
             XqliteError::CannotOpenDatabase {
                 path,

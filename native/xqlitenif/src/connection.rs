@@ -11,6 +11,7 @@ use crate::progress_dispatch::{self, ProgressDispatch};
 use crate::release;
 use crate::rollback_hook;
 use crate::session::OrphanSession;
+use crate::stack::on_large_stack;
 use crate::statement;
 use crate::transaction;
 use crate::update_hook;
@@ -573,11 +574,14 @@ pub(crate) fn with_conn<F, R>(
 where
     F: FnOnce(&Connection) -> Result<R, XqliteError>,
 {
-    let conn_guard = handle.lock_conn()?;
-    match conn_guard.as_ref() {
-        Some(conn) => rearm_and_judge(conn, handle, || func(conn)),
-        None => Err(XqliteError::ConnectionClosed),
-    }
+    on_large_stack(|| {
+        let conn_guard = handle.lock_conn()?;
+        match conn_guard.as_ref() {
+            Some(conn) => rearm_and_judge(conn, handle, || func(conn)),
+            None => Err(XqliteError::ConnectionClosed),
+        }
+    })
+    .flatten()
 }
 
 #[inline]

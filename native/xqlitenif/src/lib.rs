@@ -30,6 +30,7 @@ pub(crate) mod atoms {
         cache_used_shared,
         cache_write,
         call,
+        cannot_allocate_stack,
         cannot_convert_atom_to_string,
         changes,
         checkpointed_pages,
@@ -208,6 +209,7 @@ pub(crate) mod atoms {
         offset,
         omit,
         operation_cancelled,
+        os_code,
         parent,
         parameters_unbound,
         parentid,
@@ -339,6 +341,8 @@ mod release;
 mod rollback_hook;
 mod schema;
 mod session;
+#[cfg_attr(windows, path = "stack_windows.rs")]
+mod stack;
 mod statement;
 mod stream;
 mod transaction;
