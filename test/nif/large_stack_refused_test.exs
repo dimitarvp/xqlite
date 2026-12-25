@@ -59,9 +59,12 @@ if :os.type() == {:unix, :linux} do
                  {:total_changes, [:conn], {:ok, 5}},
                  {:last_insert_rowid, [:conn], {:ok, 14}},
                  {:autocommit, [:conn], {:ok, false}},
+                 {:transaction_status, [:conn], {:ok, true}},
+                 {:transaction_status, [:closed], {:ok, false}},
                  {:txn_state, [:conn, "main"], {:ok, :write}},
                  {:txn_state, [:conn, :all], {:ok, :write}},
                  {:stmt_reset, [:stmt], :ok},
+                 {:stmt_clear_bindings, [:stmt], :ok},
                  {:stmt_finalize, [:ended], :ok},
                  {:stream_close, [:stream], :ok},
                  {:blob_close, [:blob], :ok},
@@ -82,7 +85,8 @@ if :os.type() == {:unix, :linux} do
                  {:session_is_empty, [:session], {:error, :connection_closed}},
                  {:query, [:closed, "SELECT 1", []], {:error, :connection_closed}},
                  {:close, [:conn], :ok},
-                 {:stmt_reset, [:stmt], {:error, :connection_closed}}
+                 {:stmt_reset, [:stmt], {:error, :connection_closed}},
+                 {:stmt_clear_bindings, [:stmt], {:error, :connection_closed}}
                ])
     end
 
@@ -90,8 +94,10 @@ if :os.type() == {:unix, :linux} do
       assert {:ok, conn} = XqliteNIF.open_in_memory(":memory:")
       assert {:ok, closed} = XqliteNIF.open_in_memory(":memory:")
       assert :ok = XqliteNIF.execute_batch(conn, @fill)
-      assert {:ok, stmt} = XqliteNIF.stmt_prepare(conn, "SELECT n FROM t ORDER BY n")
-      assert {:row, [10]} = XqliteNIF.stmt_step(stmt)
+      sql = "SELECT n FROM t WHERE n IS NOT ? ORDER BY n"
+      assert {:ok, stmt} = XqliteNIF.stmt_prepare(conn, sql)
+      assert :ok = XqliteNIF.stmt_bind(stmt, [10])
+      assert {:row, [11]} = XqliteNIF.stmt_step(stmt)
       assert {:ok, ended} = XqliteNIF.stmt_prepare(conn, "SELECT n FROM t")
       assert {:ok, stream} = XqliteNIF.stream_open(conn, "SELECT n FROM t", [])
       assert {:ok, blob} = XqliteNIF.blob_open(conn, "main", "t", "x", 10, true)

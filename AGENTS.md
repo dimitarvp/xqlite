@@ -111,8 +111,9 @@ Pointers), updated whenever an arm is added or removed.
   per thread), because deep SQL overflows a dirty I/O thread's own stack and
   ends the VM. A new function takes the connection through
   `connection.rs:with_conn` (or `with_conn_or_error`, `with_conn_mut`), opens
-  one through `open_connection` or `open_second_connection`, and only a
-  function that just releases a handle uses `release_handle_under_lock`.
+  one through `open_connection` or `open_second_connection`; only a function
+  that just releases a handle uses `release_handle_under_lock`, and only one
+  that compiles no SQL uses `with_handle_on_any_stack`.
 - Crashless Rust: no `unwrap`, `expect`, `panic!`, out-of-bounds
   indexing, or `unwrap_or*` on a caller's number — return a structured
   error. The crate has none today; a new one is justified in review.

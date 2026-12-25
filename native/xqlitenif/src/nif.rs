@@ -743,7 +743,10 @@ fn release_savepoint(
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn transaction_status(handle: ResourceArc<XqliteConn>) -> Result<bool, XqliteError> {
-    connection::with_conn(&handle, |conn| Ok(!conn.is_autocommit()))
+    connection::with_handle_on_any_stack(&handle, |db| {
+        // SAFETY: `db` is the open connection's handle, and its Mutex is held.
+        Ok(unsafe { ffi::sqlite3_get_autocommit(db) } == 0)
+    })
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
@@ -1142,23 +1145,24 @@ fn stmt_reset(env: Env<'_>, stmt_handle: ResourceArc<XqliteStatement>) -> Term<'
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn stmt_clear_bindings(env: Env<'_>, stmt_handle: ResourceArc<XqliteStatement>) -> Term<'_> {
-    let result = stmt_handle.with_live_stmt(|stmt_ptr, _db_handle| {
+    let result = connection::with_handle_on_any_stack(&stmt_handle.conn_resource_arc, |_db| {
+        let stmt_ptr = NonNull::new(stmt_handle.atomic_raw_stmt.load(Ordering::Acquire))
+            .ok_or(XqliteError::StatementFinalized)?
+            .as_ptr();
         // `sqlite3_clear_bindings` has no mid-run check where every
         // `sqlite3_bind_*` answers SQLITE_MISUSE, so a clear between two rows
         // releases the values in place and every row left in the run reads
         // NULL. The tell is read and answered under the same lock as the
         // clear, so the statement is in one state for both.
         //
-        // SAFETY: with_live_stmt holds the connection mutex and proved
-        // stmt_ptr live.
+        // SAFETY: the connection's Mutex is held, and under it a cell that is
+        // not null holds a live statement of that connection.
         let mid_run = unsafe { ffi::sqlite3_stmt_busy(stmt_ptr) } != 0;
 
         match mid_run && stmt_handle.takes_parameters() {
             true => Err(XqliteError::StatementMidRun),
             false => {
-                // SAFETY: with_live_stmt holds the connection mutex and proved
-                // stmt_ptr live. sqlite3_clear_bindings always returns
-                // SQLITE_OK.
+                // SAFETY: as above. sqlite3_clear_bindings always returns SQLITE_OK.
                 unsafe { ffi::sqlite3_clear_bindings(stmt_ptr) };
                 stmt_handle.mark_parameters_set();
                 Ok(())

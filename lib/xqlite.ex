@@ -322,8 +322,9 @@ defmodule Xqlite do
   called in a build compiled without telemetry, the default.
 
   `:cannot_allocate_stack` is the system refusing a call the large stack SQLite runs on; no
-  close, finalize, session delete or statement reset answers it, nor do `changes/1`,
-  `total_changes/1`, `last_insert_rowid/1`, `autocommit/1` and `txn_state/2`.
+  close, finalize, session delete or statement reset answers it, nor do `clear_bindings/1`,
+  `changes/1`, `total_changes/1`, `last_insert_rowid/1`, `autocommit/1`, `txn_state/2` and
+  `XqliteNIF.transaction_status/1`.
 
   `:duplicate_column_name` is a statement `Xqlite.stream/4` cannot stream: a
   stream row is a map keyed by column name, and a map cannot hold two entries
