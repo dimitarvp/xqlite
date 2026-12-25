@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           VERSION=$(sed -n 's/^.*version: "\(.*\)".*/\1/p' mix.exs | head -n1)
-          echo "PROJECT_VERSION=${VERSION}" >> $GITHUB_ENV
+          echo "PROJECT_VERSION=${VERSION}" >> "${GITHUB_ENV}"
 
       - name: Add Rust target
         shell: bash
