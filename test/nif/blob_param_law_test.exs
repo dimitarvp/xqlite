@@ -41,6 +41,32 @@ defmodule Xqlite.NIF.BlobParamLawTest do
       assert {:ok, %{rows: [["blob", ^bytes]]}} = NIF.query(conn, @sql, [%Blob{bytes: bytes}])
     end
 
+    test "a text and a blob of exactly 64 and of 65 bytes come back whole", %{conn: conn} do
+      for size <- [64, 65] do
+        bytes = "a\0" |> String.duplicate(33) |> binary_part(0, size)
+
+        assert {:ok, %{rows: [["text", ^bytes]]}} = NIF.query(conn, @sql, [bytes])
+
+        assert {:ok, %{rows: [["blob", ^bytes]]}} =
+                 NIF.query(conn, @sql, [%Blob{bytes: bytes}])
+      end
+    end
+
+    test "a text and a blob of up to 64 bytes leave nothing outside the caller's heap",
+         %{conn: conn} do
+      sql = "SELECT substr(hex(zeroblob(32)), 1, ?1), zeroblob(?1)"
+
+      for size <- 0..64 do
+        :erlang.garbage_collect()
+
+        assert {:ok, %{rows: [[text, blob]]}} = NIF.query(conn, sql, [size])
+        assert {byte_size(text), byte_size(blob)} == {size, size}
+
+        assert {:binary, held_outside} = Process.info(self(), :binary)
+        assert Enum.all?(held_outside, fn {_address, bytes, _count} -> bytes > 64 end)
+      end
+    end
+
     property "plain follows UTF-8 validity, wrapped is always blob, bytes survive both",
              %{conn: conn} do
       seen = :counters.new(2, [])
@@ -69,8 +95,24 @@ defmodule Xqlite.NIF.BlobParamLawTest do
   defp parameter_value do
     StreamData.one_of([
       StreamData.string(:printable, max_length: 64),
-      StreamData.binary(max_length: 64)
+      StreamData.binary(max_length: 64),
+      value_of_boundary_size()
     ])
+  end
+
+  # The VM keeps a binary of up to 64 bytes on the process heap and a longer one off it.
+  # A piece cut inside its two-byte character leaves invalid UTF-8.
+  defp value_of_boundary_size do
+    gen all(
+          size <- StreamData.member_of([0, 1, 63, 64, 65, 3000]),
+          piece <-
+            StreamData.one_of([
+              StreamData.string([0, ?a, ?ж], min_length: 1, max_length: 8),
+              StreamData.binary(min_length: 1, max_length: 8)
+            ])
+        ) do
+      piece |> :binary.copy(size) |> binary_part(0, size)
+    end
   end
 
   defp expected_class(value) do

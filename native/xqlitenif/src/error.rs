@@ -228,7 +228,7 @@ fn encode_integer_out_of_range(env: Env<'_>, position: Option<usize>) -> Term<'_
 /// A pragma name is handed back exactly as the caller wrote it, bytes and all,
 /// so a name holding something that is no UTF-8 is still the name they used.
 fn encode_pragma_name<'a>(env: Env<'a>, name: &[u8]) -> Term<'a> {
-    match crate::util::encode_text(env, name) {
+    match crate::util::encode_bytes(env, name) {
         Ok(term) => (atoms::invalid_pragma_name(), term).encode(env),
         Err(err) => err.encode(env),
     }
@@ -1290,7 +1290,7 @@ impl Encoder for XqliteError {
                 (atoms::invalid_column_name(), name).encode(env)
             }
             XqliteError::ColumnNameNotUtf8 { column, name } => {
-                let map_result = crate::util::encode_text(env, name).and_then(|name| {
+                let map_result = crate::util::encode_bytes(env, name).and_then(|name| {
                     map_new(env)
                         .map_put(atoms::column(), column)
                         .and_then(|map| map.map_put(atoms::name(), name))

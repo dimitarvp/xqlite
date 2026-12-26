@@ -15,7 +15,7 @@ use crate::stack::on_large_stack;
 use crate::statement;
 use crate::transaction;
 use crate::update_hook;
-use crate::util::encode_text;
+use crate::util::encode_bytes;
 use crate::wal_hook::{self, WalDispatch};
 use rusqlite::ffi;
 use rusqlite::{Connection, Error as RusqliteError, OpenFlags};
@@ -356,14 +356,10 @@ pub(crate) struct XqliteQueryResult<'a> {
     pub(crate) num_rows: usize,
 }
 
-/// Encodes the column names as a list of binaries via the graceful
-/// `encode_text` (fallible `allocate_binary`) rather than rustler's `str` encoder,
-/// so an allocation failure surfaces as a structured error instead of aborting
-/// — consistent with the row-value TEXT path.
 fn encode_column_names<'a>(env: Env<'a>, columns: &[String]) -> Result<Term<'a>, XqliteError> {
     let terms = columns
         .iter()
-        .map(|name| encode_text(env, name.as_bytes()))
+        .map(|name| encode_bytes(env, name.as_bytes()))
         .collect::<Result<Vec<Term<'a>>, XqliteError>>()?;
     Ok(terms.encode(env))
 }

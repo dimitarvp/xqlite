@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Connections that read many short texts at once slow each other down less.** A text or
+  a blob of up to 64 bytes now goes straight onto the heap of the calling process. Before,
+  each one first took memory from the VM's binary allocator, and all dirty scheduler
+  threads share one instance of it: eight processes that each read rows of text on a
+  connection of their own got less done together than one process alone. That memory also
+  stayed in use until the next garbage collection of the calling process, and no longer
+  does. A longer value takes its memory as before, and no answer changes.
+
 ## [0.17.0] - 2026-12-26
 
 ### Added

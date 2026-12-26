@@ -3,8 +3,8 @@ use crate::error::XqliteError;
 use rusqlite::ffi;
 use rusqlite::types::Value;
 use rustler::{
-    Atom, Binary, Decoder, Encoder, Env, Error as RustlerError, Resource, ResourceArc, Term,
-    TermType, resource_impl,
+    Atom, Binary, Decoder, Encoder, Env, Error as RustlerError, NewBinary, Resource,
+    ResourceArc, Term, TermType, resource_impl,
     sys::{enif_alloc_binary, enif_get_list_cell},
     types::{
         atom::{error, false_, nil, ok, true_},
@@ -13,7 +13,6 @@ use rustler::{
     },
 };
 use std::mem::MaybeUninit;
-use std::ops::DerefMut;
 
 #[derive(Debug)]
 pub(crate) struct BlobResource(pub(crate) Vec<u8>);
@@ -116,8 +115,11 @@ pub(crate) fn encode_val(
         Value::Null => Ok(nil().encode(env)),
         Value::Integer(i) => Ok(i.encode(env)),
         Value::Real(f) => Ok(encode_f64(env, f)),
-        Value::Text(s) => encode_text(env, s.as_bytes()),
-        Value::Blob(owned_vec) => Ok(encode_blob(env, owned_vec)),
+        Value::Text(s) => encode_bytes(env, s.as_bytes()),
+        Value::Blob(owned_vec) if owned_vec.len() > HEAP_BINARY_THRESHOLD => {
+            Ok(wrap_blob_resource(env, owned_vec))
+        }
+        Value::Blob(owned_vec) => encode_bytes(env, &owned_vec),
     }
 }
 
@@ -140,35 +142,6 @@ pub(crate) fn allocate_binary(size: usize) -> Option<OwnedBinary> {
     }
 }
 
-/// Encodes a BLOB value on the PRAGMA path, which OWNS the bytes as a
-/// `Vec<u8>` (rusqlite already copied them out of SQLite). Size-adaptive so each
-/// regime uses its leaner backing:
-///
-/// * `> HEAP_BINARY_THRESHOLD`: wrap the owned `Vec` in a `BlobResource` and hand
-///   back a ZERO-copy resource binary — avoids re-copying large payloads. The
-///   row paths, working from a transient SQLite pointer, copy instead.
-/// * otherwise: copy into an `OwnedBinary` so the value lands as a cheap
-///   process-heap binary instead of an off-heap resource binary with per-object
-///   overhead — matching the stream path's backing for small blobs and removing
-///   the measured small-blob memory blow-up (an off-heap resource binary per tiny
-///   value was ~1.5-3x heavier than a heap-binary copy).
-///
-/// On the (OOM-only) allocation failure of the small-blob copy, degrade to the
-/// resource-binary wrap rather than panic — the crate's graceful convention.
-#[inline]
-fn encode_blob(env: Env<'_>, owned_vec: Vec<u8>) -> Term<'_> {
-    if owned_vec.len() > HEAP_BINARY_THRESHOLD {
-        return wrap_blob_resource(env, owned_vec);
-    }
-    match allocate_binary(owned_vec.len()) {
-        Some(mut bin) => {
-            bin.as_mut_slice().copy_from_slice(&owned_vec);
-            bin.release(env).encode(env)
-        }
-        None => wrap_blob_resource(env, owned_vec),
-    }
-}
-
 /// Wraps an owned `Vec<u8>` in a `BlobResource` and hands the BEAM a zero-copy
 /// resource binary referencing it; the resource GC keeps the `Vec` alive.
 #[inline]
@@ -179,15 +152,16 @@ fn wrap_blob_resource(env: Env<'_>, owned_vec: Vec<u8>) -> Term<'_> {
         .encode(env)
 }
 
+/// A short value never asks the binary allocator, which all dirty scheduler threads share.
 /// A failed allocation answers an error; rustler's `str` encoder panics there or ends the VM.
 #[inline]
-pub(crate) fn encode_text<'a>(env: Env<'a>, bytes: &[u8]) -> Result<Term<'a>, XqliteError> {
+pub(crate) fn encode_bytes<'a>(env: Env<'a>, bytes: &[u8]) -> Result<Term<'a>, XqliteError> {
+    if bytes.len() <= HEAP_BINARY_THRESHOLD {
+        return Ok(NewBinary::from_slice(env, bytes).into());
+    }
     let mut bin =
         allocate_binary(bytes.len()).ok_or_else(|| XqliteError::InternalEncodingError {
-            context: format!(
-                "Failed to allocate {}-byte OwnedBinary for TEXT value",
-                bytes.len()
-            ),
+            context: format!("Failed to allocate {}-byte OwnedBinary", bytes.len()),
         })?;
     bin.as_mut_slice().copy_from_slice(bytes);
     Ok(bin.release(env).encode(env))
@@ -562,7 +536,7 @@ pub(crate) unsafe fn sqlite_row_to_elixir_terms(
                     let len = ffi::sqlite3_column_bytes(stmt_ptr, col_idx);
                     let text_slice = std::slice::from_raw_parts(s_ptr, len as usize);
                     match std::str::from_utf8(text_slice) {
-                        Ok(s) => encode_text(env, s.as_bytes())?,
+                        Ok(s) => encode_bytes(env, s.as_bytes())?,
                         Err(utf8_err) => {
                             return Err(XqliteError::Utf8Error {
                                 column: i,
@@ -578,13 +552,7 @@ pub(crate) unsafe fn sqlite_row_to_elixir_terms(
                     let len = ffi::sqlite3_column_bytes(stmt_ptr, col_idx) as usize;
                     if b_ptr.is_null() {
                         if len == 0 {
-                            let empty_bin = allocate_binary(0).ok_or_else(|| {
-                                XqliteError::InternalEncodingError {
-                                    context: "Failed to allocate 0-byte OwnedBinary"
-                                        .to_string(),
-                                }
-                            })?;
-                            empty_bin.release(env).encode(env)
+                            encode_bytes(env, &[])?
                         } else {
                             return Err(XqliteError::InternalEncodingError {
                                 context: format!(
@@ -594,15 +562,7 @@ pub(crate) unsafe fn sqlite_row_to_elixir_terms(
                         }
                     } else {
                         let data_slice = std::slice::from_raw_parts(b_ptr as *const u8, len);
-                        let mut bin = allocate_binary(len).ok_or_else(|| {
-                            XqliteError::InternalEncodingError {
-                                context: format!(
-                                    "Failed to allocate {len}-byte OwnedBinary for blob"
-                                ),
-                            }
-                        })?;
-                        bin.deref_mut().copy_from_slice(data_slice);
-                        bin.release(env).encode(env)
+                        encode_bytes(env, data_slice)?
                     }
                 }
                 ffi::SQLITE_NULL => nil().encode(env),
