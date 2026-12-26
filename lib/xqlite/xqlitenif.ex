@@ -1799,6 +1799,36 @@ defmodule XqliteNIF do
   def stmt_multi_step_cancellable(_stmt, _batch_size, _tokens), do: err()
 
   @doc """
+  Binds a prepared statement and runs it up to `max_rows` rows in one call, cancellable (raw NIF).
+
+  It binds as `stmt_bind/2`, steps as `stmt_multi_step_cancellable/3` and answers their errors,
+  and `{:error, :statement_mid_run}` for any statement in the middle of a run. Returns
+  `{:ok, %{columns: columns, rows: rows, done: boolean, changes: count, total_changes_before: total}}`,
+  `total` being what `total_changes/1` answered before the run. `Xqlite` has no wrapper for it.
+
+  With `done: true` the statement has run to its end and `changes` is the count of
+  `query_with_changes/3`. Then, and after a run that failed, the statement is reset and its
+  parameters are NULL, after a busy answer too: the same call inside `Xqlite.retry_busy/3`
+  binds them anew. A refused bind starts no run and leaves the statement as `stmt_bind/2` says.
+
+  With `done: false` the statement stays mid-run: go on with `stmt_multi_step_cancellable/3`,
+  then call `stmt_reset/1` and `stmt_clear_bindings/1`. A write counts its rows when its run
+  ends, so `changes` is 0 until then: after the last step compare `total_changes/1` with
+  `total_changes_before`, and read `changes/1` only when the total has moved.
+  """
+  @spec stmt_run_cancellable(Xqlite.stmt(), list() | keyword(), pos_integer(), [reference()]) ::
+          {:ok,
+           %{
+             columns: [String.t()],
+             rows: [[Xqlite.sqlite_value()]],
+             done: boolean(),
+             changes: non_neg_integer(),
+             total_changes_before: non_neg_integer()
+           }}
+          | Xqlite.error()
+  def stmt_run_cancellable(_stmt, _params, _max_rows, _tokens), do: err()
+
+  @doc """
   Resets a prepared statement so it can be stepped again (raw NIF).
 
   Most users want `Xqlite.reset/1`. Bindings are preserved (SQLite

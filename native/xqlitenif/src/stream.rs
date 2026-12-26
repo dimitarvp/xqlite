@@ -493,9 +493,9 @@ fn bind_failure(position: usize, error: XqliteError) -> BindFailure {
     }
 }
 
-impl BindFailure {
-    pub(crate) fn into_error(self) -> XqliteError {
-        match self {
+impl From<BindFailure> for XqliteError {
+    fn from(failure: BindFailure) -> Self {
+        match failure {
             BindFailure::NothingBound(error) => error,
             BindFailure::PartlyBound(error) => error,
         }
@@ -565,24 +565,26 @@ pub(crate) unsafe fn bind_params<'a>(
     stmt_ptr: *mut ffi::sqlite3_stmt,
     db_handle: *mut ffi::sqlite3,
     params_term: Term<'a>,
-) -> Result<(), XqliteError> {
-    match walk_params(params_term)? {
-        // SAFETY: forwarded from this function's own contract.
-        Params::Empty => unsafe { require_parameter_count(stmt_ptr, 0) },
+) -> Result<(), BindFailure> {
+    match walk_params(params_term).map_err(BindFailure::NothingBound)? {
+        Params::Empty => {
+            // SAFETY: forwarded from this function's own contract.
+            unsafe { require_parameter_count(stmt_ptr, 0) }.map_err(BindFailure::NothingBound)
+        }
         Params::Named(items) => {
             // SAFETY: forwarded from this function's own contract.
             let count = unsafe { ffi::sqlite3_bind_parameter_count(stmt_ptr) };
             let named_params_vec =
-                decode_exec_keyword_params(env, &items, count.max(0) as usize)?;
+                decode_exec_keyword_params(env, &items, count.max(0) as usize)
+                    .map_err(BindFailure::NothingBound)?;
             // SAFETY: forwarded from this function's own contract.
             unsafe { bind_named_params_ffi(stmt_ptr, &named_params_vec, db_handle) }
-                .map_err(BindFailure::into_error)
         }
         Params::Positional(items) => {
-            let positional_params_vec = decode_plain_list_params(env, &items)?;
+            let positional_params_vec =
+                decode_plain_list_params(env, &items).map_err(BindFailure::NothingBound)?;
             // SAFETY: forwarded from this function's own contract.
             unsafe { bind_positional_params_ffi(stmt_ptr, &positional_params_vec, db_handle) }
-                .map_err(BindFailure::into_error)
         }
     }
 }

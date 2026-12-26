@@ -896,17 +896,28 @@ fn stmt_bind<'a>(
     stmt_handle: ResourceArc<XqliteStatement>,
     params_term: Term<'a>,
 ) -> Term<'a> {
-    use crate::stream::{
-        BindFailure, bind_named_params_ffi, bind_positional_params_ffi,
-        require_parameter_count,
-    };
-    use crate::util::{Params, decode_exec_keyword_params, decode_plain_list_params};
+    let result = stmt_handle.with_live_stmt(|stmt_ptr, conn| {
+        // SAFETY: with_live_stmt holds the connection mutex and proved stmt_ptr live.
+        unsafe { bind_statement(env, &stmt_handle, stmt_ptr, conn, params_term) }
+    });
 
-    let result = stmt_handle.with_live_stmt(|stmt_ptr, db_handle| {
-        // Each call below: with_live_stmt holds the connection Mutex for the
-        // whole closure and proved stmt_ptr a live statement of it.
-        // SAFETY: the lock and the statement, as stated above.
-        let mid_run = unsafe { ffi::sqlite3_stmt_busy(stmt_ptr) } != 0;
+    singular_ok_or_error_tuple(env, result)
+}
+
+/// # Safety
+/// The caller holds the Mutex of `conn`, and `stmt_ptr` is `stmt_handle`'s live statement.
+unsafe fn bind_statement<'a>(
+    env: Env<'a>,
+    stmt_handle: &XqliteStatement,
+    stmt_ptr: *mut ffi::sqlite3_stmt,
+    conn: &Connection,
+    params_term: Term<'a>,
+) -> Result<(), XqliteError> {
+    use crate::stream::{BindFailure, bind_params};
+
+    // SAFETY: forwarded from this function's own contract.
+    unsafe {
+        let mid_run = ffi::sqlite3_stmt_busy(stmt_ptr) != 0;
 
         if mid_run && stmt_handle.takes_parameters() {
             return Err(XqliteError::StatementMidRun);
@@ -916,31 +927,12 @@ fn stmt_bind<'a>(
         // next step would reset that statement unasked; resetting here lets
         // the bind land. The return code repeats the last step's error.
         if !mid_run {
-            // SAFETY: the lock and the statement, as stated above.
-            unsafe { ffi::sqlite3_reset(stmt_ptr) };
+            ffi::sqlite3_reset(stmt_ptr);
         }
-
-        let bound = match crate::util::walk_params(params_term)? {
-            // SAFETY: the lock and the statement, as stated above.
-            Params::Empty => unsafe { require_parameter_count(stmt_ptr, 0) }
-                .map_err(BindFailure::NothingBound),
-            Params::Named(items) => {
-                // SAFETY: the lock and the statement, as stated above.
-                let count = unsafe { ffi::sqlite3_bind_parameter_count(stmt_ptr) };
-                let named = decode_exec_keyword_params(env, &items, count.max(0) as usize)?;
-                // SAFETY: the lock and the statement, as stated above.
-                unsafe { bind_named_params_ffi(stmt_ptr, &named, db_handle) }
-            }
-            Params::Positional(items) => {
-                let positional = decode_plain_list_params(env, &items)?;
-                // SAFETY: the lock and the statement, as stated above.
-                unsafe { bind_positional_params_ffi(stmt_ptr, &positional, db_handle) }
-            }
-        };
 
         // The flag moves under the same lock as the bind, so a step that took
         // the lock straight after a bind answered `:ok` never reads it unset.
-        match bound {
+        match bind_params(env, stmt_ptr, conn.handle(), params_term) {
             Ok(()) => {
                 stmt_handle.mark_parameters_set();
                 Ok(())
@@ -951,16 +943,14 @@ fn stmt_bind<'a>(
                 Err(e)
             }
         }
-    });
-
-    singular_ok_or_error_tuple(env, result)
+    }
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn stmt_step<'a>(env: Env<'a>, stmt_handle: ResourceArc<XqliteStatement>) -> Term<'a> {
     use crate::stream::{process_single_step, stepped_to_row};
 
-    let result = stmt_handle.with_live_stmt(|stmt_ptr, db_handle| {
+    let result = stmt_handle.with_live_stmt(|stmt_ptr, conn| {
         // Behind the liveness check the lock did: a finalized statement, and
         // one whose connection is closed, are answered as such whether or
         // not anything ever bound their parameters.
@@ -976,7 +966,7 @@ fn stmt_step<'a>(env: Env<'a>, stmt_handle: ResourceArc<XqliteStatement>) -> Ter
             // stmt_ptr live.
             None => unsafe {
                 let idle = ffi::sqlite3_stmt_busy(stmt_ptr) == 0;
-                let stepped = process_single_step(env, stmt_ptr, db_handle);
+                let stepped = process_single_step(env, stmt_ptr, conn.handle());
                 stmt_handle.set_holds_row(stepped_to_row(&stepped));
                 stepped.map_err(|failed| statement::busy_step(failed.into(), stmt_ptr, idle))
             },
@@ -1018,8 +1008,6 @@ fn stmt_multi_step_impl<'a>(
     batch_size: i64,
     token_bools: Vec<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> Term<'a> {
-    use crate::stream::{StepFailure, process_single_step, stepped_to_row};
-
     if batch_size < 1 {
         let details = map_new(env)
             .map_put(atoms::provided(), batch_size)
@@ -1037,10 +1025,39 @@ fn stmt_multi_step_impl<'a>(
         };
     }
 
+    let result = stmt_handle.with_live_stmt(|stmt_ptr, conn| {
+        // SAFETY: with_live_stmt holds the connection mutex and proved stmt_ptr live.
+        unsafe { step_rows(env, &stmt_handle, stmt_ptr, conn, batch_size, token_bools) }
+    });
+
+    let answer = result.and_then(|(rows, done)| {
+        map_new(env)
+            .map_put(atoms::rows(), rows)
+            .and_then(|map| map.map_put(atoms::done(), done))
+            .map_err(|_| XqliteError::InternalEncodingError {
+                context: "Failed to create result map for stmt_multi_step".to_string(),
+            })
+    });
+    answer.encode(env)
+}
+
+/// # Safety
+/// As `bind_statement`.
+unsafe fn step_rows<'a>(
+    env: Env<'a>,
+    stmt_handle: &XqliteStatement,
+    stmt_ptr: *mut ffi::sqlite3_stmt,
+    conn: &Connection,
+    batch_size: i64,
+    token_bools: Vec<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Result<(Vec<Vec<Term<'a>>>, bool), XqliteError> {
+    use crate::stream::{StepFailure, process_single_step, stepped_to_row};
+
     let mut rows: Vec<Vec<Term<'a>>> = Vec::new();
     let mut done = false;
 
-    let result = stmt_handle.with_live_stmt(|stmt_ptr, db_handle| {
+    // SAFETY: forwarded from this function's own contract.
+    unsafe {
         // Behind the liveness check the lock did, exactly as in `stmt_step`.
         stmt_handle.require_parameters_set()?;
 
@@ -1052,9 +1069,7 @@ fn stmt_multi_step_impl<'a>(
             return Err(pending);
         }
 
-        // SAFETY: with_live_stmt holds the connection mutex and proved
-        // stmt_ptr live.
-        let idle = unsafe { ffi::sqlite3_stmt_busy(stmt_ptr) } == 0;
+        let idle = ffi::sqlite3_stmt_busy(stmt_ptr) == 0;
         if idle {
             cancel_if_signalled(&token_bools)?;
         }
@@ -1068,9 +1083,7 @@ fn stmt_multi_step_impl<'a>(
         );
 
         for _ in 0..batch_size {
-            // SAFETY: with_live_stmt holds the connection mutex and proved
-            // stmt_ptr live.
-            let stepped = unsafe { process_single_step(env, stmt_ptr, db_handle) };
+            let stepped = process_single_step(env, stmt_ptr, conn.handle());
             stmt_handle.set_holds_row(stepped_to_row(&stepped));
             match stepped {
                 Ok(Some(row_terms)) => rows.push(row_terms),
@@ -1082,9 +1095,7 @@ fn stmt_multi_step_impl<'a>(
                 // is over: answer now and discard the batch's rows, exactly as a
                 // cancellation does.
                 Err(StepFailure::Failed(e)) => {
-                    // SAFETY: with_live_stmt holds the connection mutex and proved
-                    // stmt_ptr live.
-                    return Err(unsafe { statement::busy_step(e, stmt_ptr, idle) });
+                    return Err(statement::busy_step(e, stmt_ptr, idle));
                 }
                 Err(StepFailure::Unreadable(e)) => {
                     // The row is lost either way. Hand back the rows this
@@ -1100,26 +1111,68 @@ fn stmt_multi_step_impl<'a>(
                 }
             }
         }
-        Ok(())
-    });
+        Ok((rows, done))
+    }
+}
 
-    match result {
-        Ok(()) => {
-            let map = map_new(env)
-                .map_put(atoms::rows(), &rows)
-                .and_then(|m| m.map_put(atoms::done(), done));
-            match map {
-                Ok(result_map) => (ok(), result_map).encode(env),
-                Err(_) => {
-                    let e = XqliteError::InternalEncodingError {
-                        context: "Failed to create result map for stmt_multi_step".to_string(),
-                    };
-                    (error(), e).encode(env)
+#[rustler::nif(schedule = "DirtyIo")]
+fn stmt_run_cancellable<'a>(
+    env: Env<'a>,
+    stmt_handle: ResourceArc<XqliteStatement>,
+    params_term: Term<'a>,
+    max_rows: i64,
+    tokens_term: Term<'a>,
+) -> Term<'a> {
+    let token_bools = match crate::cancel::decode_tokens(tokens_term) {
+        Ok(token_bools) if max_rows >= 1 => token_bools,
+        // Refuses the size before it looks at the statement.
+        Ok(unread) => return stmt_multi_step_impl(env, stmt_handle, max_rows, unread),
+        Err(e) => return (error(), e).encode(env),
+    };
+
+    let result = stmt_handle.with_live_stmt(|stmt_ptr, conn| {
+        let total_before = conn.total_changes();
+        // SAFETY: with_live_stmt holds the connection mutex and proved stmt_ptr live.
+        unsafe {
+            // The bind alone lets a statement without parameters go on with its run.
+            if ffi::sqlite3_stmt_busy(stmt_ptr) != 0 {
+                return Err(XqliteError::StatementMidRun);
+            }
+            bind_statement(env, &stmt_handle, stmt_ptr, conn, params_term)?;
+            let run = step_rows(env, &stmt_handle, stmt_ptr, conn, max_rows, token_bools)
+                .and_then(|(rows, done)| Ok((statement::column_names(stmt_ptr)?, rows, done)));
+
+            // Whether a busy answer can be retried is judged after this closure, so every
+            // failed run ends here, with nothing left that the next call does not set anew.
+            if !matches!(run, Ok((_, _, false))) {
+                let ended = statement::end_run(conn.handle(), stmt_ptr, ffi::sqlite3_reset);
+                ffi::sqlite3_clear_bindings(stmt_ptr);
+                stmt_handle.mark_parameters_set();
+                if stmt_handle.take_holds_row() {
+                    ended?;
                 }
             }
+            let (columns, rows, done) = run?;
+            let changes = match done {
+                true => query::changes_since(conn, total_before),
+                false => 0,
+            };
+            Ok((columns, rows, done, changes, total_before))
         }
-        Err(e) => (error(), e).encode(env),
-    }
+    });
+
+    let answer = result.and_then(|(columns, rows, done, changes, total_before)| {
+        map_new(env)
+            .map_put(atoms::columns(), columns)
+            .and_then(|map| map.map_put(atoms::rows(), rows))
+            .and_then(|map| map.map_put(atoms::done(), done))
+            .and_then(|map| map.map_put(atoms::changes(), changes))
+            .and_then(|map| map.map_put(atoms::total_changes_before(), total_before))
+            .map_err(|_| XqliteError::InternalEncodingError {
+                context: "Failed to create result map for stmt_run_cancellable".to_string(),
+            })
+    });
+    answer.encode(env)
 }
 
 #[rustler::nif(schedule = "DirtyIo")]

@@ -289,6 +289,7 @@ pub(crate) mod atoms {
         too_many_named_parameters,
         to_sql_conversion_failure,
         total,
+        total_changes_before,
         transaction,
         transaction_in_progress,
         truncate,

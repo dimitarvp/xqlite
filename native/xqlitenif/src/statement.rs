@@ -3,7 +3,7 @@ use crate::connection::{self, ChildHandle, Orphan, XqliteConn};
 use crate::error::{self, XqliteError};
 use crate::release;
 use crate::stream::take_and_finalize_raw;
-use rusqlite::ffi;
+use rusqlite::{Connection, ffi};
 use rustler::{Resource, ResourceArc};
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
@@ -488,14 +488,12 @@ impl XqliteStatement {
     /// guard drops.
     pub(crate) fn with_live_stmt<F, R>(&self, f: F) -> Result<R, XqliteError>
     where
-        F: FnOnce(*mut ffi::sqlite3_stmt, *mut ffi::sqlite3) -> Result<R, XqliteError>,
+        F: FnOnce(*mut ffi::sqlite3_stmt, &Connection) -> Result<R, XqliteError>,
     {
         connection::with_conn(&self.conn_resource_arc, |conn| {
-            // SAFETY: handle() only extracts the raw sqlite3*, ours while the Mutex is held.
-            let db = unsafe { conn.handle() };
             match self.atomic_raw_stmt.load(Ordering::Acquire) {
                 ptr if ptr.is_null() => Err(XqliteError::StatementFinalized),
-                ptr => f(ptr, db),
+                ptr => f(ptr, conn),
             }
         })
     }

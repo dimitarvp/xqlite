@@ -108,8 +108,8 @@ Xqlite.retry_busy(conn, fn -> XqliteNIF.execute(conn, sql, params) end)
 
 `retry_busy/3` takes the connection, or a prepared statement or a stream
 handle of it, and a `:cancel_tokens` option. The raw functions with no
-`Xqlite` counterpart (sessions, changesets, blobs) never wait unless you
-wrap them.
+`Xqlite` counterpart (sessions, changesets, blobs and
+`stmt_run_cancellable/4`) never wait unless you wrap them.
 
 ### What still holds a thread
 

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`XqliteNIF.stmt_run_cancellable/4` runs a kept prepared statement in one call.** It
+  binds the parameters, steps up to `max_rows` rows, reads the column names and the count
+  of changed rows, and resets the statement and clears its parameters at the end. Before, a
+  caller that keeps a statement and runs it again needed seven calls for that. It returns
+  `{:ok, %{columns: columns, rows: rows, done: done, changes: changes, total_changes_before: total}}`.
+  With `done: false` more rows remain and `XqliteNIF.stmt_multi_step_cancellable/3` goes on;
+  `changes` is 0 then, and `total_changes_before` is there so that you can count the changed
+  rows when the run ends. A statement in the middle of a run answers
+  `{:error, :statement_mid_run}`. It takes cancel tokens, and after a busy answer the same
+  call can be made again, so it fits into `Xqlite.retry_busy/3`. Its other errors are those
+  of the functions it replaces.
+
 ### Changed
 
 - **Connections that read many short texts at once slow each other down less.** A text or

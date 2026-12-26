@@ -77,7 +77,7 @@ pub(crate) fn core_query_with_changes<'a>(
 /// keeps the last INSERT, UPDATE or DELETE's count across statements that
 /// change nothing (DDL, PRAGMA, BEGIN, VACUUM), so it counts only when
 /// `sqlite3_total_changes()` moved across the statement.
-fn changes_since(conn: &Connection, total_before: u64) -> u64 {
+pub(crate) fn changes_since(conn: &Connection, total_before: u64) -> u64 {
     match conn.total_changes() == total_before {
         true => 0,
         false => conn.changes(),
