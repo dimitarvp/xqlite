@@ -121,3 +121,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ steps.build-crate.outputs.file-path }}
+
+  load_binaries:
+    name: Load
+    needs: build_release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/precompiled.yml
+    with:
+      tag: ${{ github.ref_name }}
+      source: release

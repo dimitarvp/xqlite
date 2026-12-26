@@ -1,0 +1,129 @@
+name: Load precompiled NIFs
+
+permissions:
+  contents: read
+
+# `source: release` builds against a checkout of the tag, `source: hex` against
+# the published package. `tag` is a release tag such as v0.17.0.
+on:
+  workflow_call:
+    inputs:
+      tag: { type: string, required: true }
+      source: { type: string, required: true }
+  workflow_dispatch:
+    inputs:
+      tag: { type: string, required: true }
+      source: { type: choice, options: [release, hex], required: true }
+
+jobs:
+  # A job of its own: the download task fills the cache of its machine, and a
+  # build that finds its binary in the cache downloads nothing.
+  checksum_file:
+    if: inputs.source == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@v6
+        with: { ref: "${{ inputs.tag }}" }
+
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with: { elixir-version: "1.20", otp-version: "29" }
+
+      # The compile writes the metadata the download task needs, then fails:
+      # there is no checksum file yet. Without the metadata that task fails.
+      - name: Make the checksum file
+        run: |
+          mix deps.get
+          mix compile || true
+          mix rustler_precompiled.download XqliteNIF --all --print --no-config
+
+      - name: Hand the checksum file to the other jobs
+        uses: actions/upload-artifact@v4
+        with: { name: checksum_file, path: checksum-Elixir.XqliteNIF.exs }
+
+  # Each target on the oldest image GitHub hosts for it. riscv64 has none.
+  load_binary:
+    name: ${{ matrix.job.target }} (${{ matrix.job.os }})
+    needs: checksum_file
+    # With `source: hex` the job above is skipped, and this one must still run.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ${{ matrix.job.os }}
+    timeout-minutes: 15
+    env:
+      TAG: ${{ inputs.tag }}
+      SOURCE: ${{ inputs.source }}
+      TARGET: ${{ matrix.job.target }}
+      # The image of linux_targets.yml: move both together.
+      IMAGE: hexpm/elixir:1.20.5-erlang-29.2.1-alpine-3.25.1
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - { target: aarch64-apple-darwin,       os: macos-15 }
+          - { target: x86_64-apple-darwin,        os: macos-15-intel }
+          - { target: aarch64-unknown-linux-gnu,  os: ubuntu-22.04-arm }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-22.04-arm }
+          - { target: x86_64-unknown-linux-gnu,   os: ubuntu-22.04 }
+          - { target: x86_64-unknown-linux-musl,  os: ubuntu-22.04 }
+          - { target: x86_64-pc-windows-msvc,     os: windows-2022 }
+    steps:
+      - name: Checkout the tag
+        if: inputs.source == 'release'
+        uses: actions/checkout@v6
+        with: { ref: "${{ inputs.tag }}", path: xqlite }
+
+      - name: Put the checksum file into the checkout
+        if: inputs.source == 'release'
+        uses: actions/download-artifact@v4
+        with: { name: checksum_file, path: xqlite }
+
+      # The project does not list rustler, so it cannot compile the NIF. A
+      # compiled one would also be named xqlitenif.so, without tag and target.
+      - name: Write a user's project
+        shell: bash
+        run: |
+          case "${SOURCE}" in
+            release) DEP='path: "../xqlite"' ;;
+            hex) DEP="\"== ${TAG#v}\"" ;;
+          esac
+          mkdir user_project
+          cat > user_project/mix.exs <<EOF
+          defmodule UserProject.MixProject do
+            use Mix.Project
+            def project, do: [app: :user_project, version: "0.1.0", deps: [{:xqlite, ${DEP}}]]
+          end
+          EOF
+          cat > user_project/query.exs <<'EOF'
+          {:ok, conn} = Xqlite.open_in_memory()
+          {:ok, %{rows: [[sqlite, 42]]}} = Xqlite.query(conn, "SELECT sqlite_version(), 40 + 2", [])
+          [library] = File.ls!(Application.app_dir(:xqlite, "priv/native"))
+          IO.puts("xqlite #{Application.spec(:xqlite, :vsn)} loaded #{library}")
+          IO.puts("SQLite #{sqlite} answered 40 + 2 = 42")
+          true = library =~ "xqlitenif-#{System.fetch_env!("TAG")}-nif-"
+          true = library =~ "-#{System.fetch_env!("TARGET")}."
+          EOF
+
+      - name: Set up Elixir
+        if: ${{ !contains(matrix.job.target, 'musl') }}
+        uses: erlef/setup-beam@v1
+        with: { elixir-version: "1.20", otp-version: "29" }
+
+      - name: Build the project and run a query
+        if: ${{ !contains(matrix.job.target, 'musl') }}
+        working-directory: user_project
+        run: |
+          mix deps.get
+          mix run query.exs
+
+      - name: Build the project and run a query in Alpine
+        if: contains(matrix.job.target, 'musl')
+        run: |
+          docker run --rm --env TAG --env TARGET \
+            --volume "${PWD}:/work" --workdir /work/user_project "${IMAGE}" sh -euc '
+              mix local.hex --force
+              mix local.rebar --force
+              mix deps.get
+              mix run query.exs
+            '

@@ -123,8 +123,19 @@ gh release view vX.Y.Z
 ```
 
 All eight assets must be present before you go on — one per target, named
-`libxqlitenif-vX.Y.Z-nif-<nif>-<target>.so.tar.gz` (`.dll.tar.gz` on
-Windows). A missing one locks that target's users out: re-run its job.
+`libxqlitenif-vX.Y.Z-nif-<nif>-<target>.so.tar.gz` (on Windows
+`xqlitenif-vX.Y.Z-nif-<nif>-<target>.dll.tar.gz`, without the `lib`). A
+missing one locks that target's users out: re-run its job.
+
+After the eight uploads the workflow calls
+`.github/workflows/precompiled.yml`, which proves that a user's build can load
+them. On seven of the eight targets it builds a small project that depends on a
+checkout of the tag, without `XQLITE_BUILD`, and runs one query. A job passes
+only when the query answers and the loaded library is the uploaded binary of
+that tag and target. Each job runs on the oldest image GitHub hosts for its
+target, the musl ones in an Alpine container there. Nothing loads the
+`riscv64gc-unknown-linux-gnu` binary: GitHub hosts no riscv64 runner. Go on only
+when these jobs are green, and rerun a cancelled macOS job as above.
 
 ## Checksums
 
@@ -180,6 +191,10 @@ the VM. Account setup bites once per machine:
 
 ## After the release
 
+- Load the published package before you announce it:
+  `gh workflow run precompiled.yml -f tag=vX.Y.Z -f source=hex`. It loads the
+  same seven binaries as the release run, but the project depends on the Hex
+  package of that version, which is what a user installs.
 - Write the release body: the workflow creates the release only to hold
   the binaries, with no text in it. Every tag gets a curated body from its
   CHANGELOG section — `gh release edit vX.Y.Z --notes-file notes.md`.
@@ -216,9 +231,9 @@ the old one. The manual path above is three file edits and a commit.
 ## CI and release workflows: facts and constraints
 
 **Free runners only** — no `-large`, `-xlarge` or any other paid label.
-Where a target has no free runner, cross-compile: `x86_64-apple-darwin`
-is built on the ARM64 `macos-15` image after a plain `rustup target add`,
-and the Linux cross targets go through `cross`. `release.yml` pins
+Some targets are cross-compiled: `x86_64-apple-darwin` is built on the
+ARM64 `macos-15` image after a plain `rustup target add`, and the Linux
+cross targets go through `cross`. `release.yml` pins
 `cross-version: "from-source"` and sets `use-cross` only on the entries
 that need it, because the action otherwise unpacks a prebuilt `cross` on
 every runner and macOS `tar` has no `--wildcards`.
@@ -253,11 +268,13 @@ nightly in `linux_targets.yml` and before the upload in `release.yml`; the
 two install `cross` and run it the same way, so change them together. x86_64
 macOS: no workflow; run the suite by hand on an Intel Mac before a release.
 All of these test a build from source, not the uploaded file.
+`precompiled.yml` loads the uploaded files, on every target but riscv64, and
+runs one query, not the suite.
 
-**Alpine jobs.** `linux_targets.yml` starts its musl containers with
-`docker run`, because GitHub's runner cannot run a JavaScript action inside
-an Alpine container on arm64. Its image tag names the Elixir and OTP pair:
-move it together with the newest pair in `ci.yml`.
+**Alpine jobs.** `linux_targets.yml` and `precompiled.yml` start their musl
+containers with `docker run`, because GitHub's runner cannot run a JavaScript
+action inside an Alpine container on arm64. The image tag names the Elixir and
+OTP pair: move it in both files together with the newest pair in `ci.yml`.
 
 **Windows.** The suite compiles a small SQLite loadable extension before
 it runs (`test/test_helper.exs`, which finds `sqlite3ext.h` in the Cargo
